@@ -21,6 +21,20 @@ describe('admin directory and free usage', () => {
       db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run('expired-fixture', 'owner-fixture', Date.now() - 60_000);
       expect(isAdmin('owner-fixture')).toBe(true);
       expect(isAdmin('member-fixture')).toBe(false);
+      for (const [index, email] of [
+        'ahmad.ceo@siteradar.site',
+        'team@SITERADAR.SITE',
+        'person@siteradar.site.evil.example',
+        'person@sub.siteradar.site',
+        'person@othersiteradar.site',
+        'person@siteradar.site@evil.example',
+        '@siteradar.site',
+      ].entries()) {
+        db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, 'member-fixture');
+        expect(isAdmin('member-fixture')).toBe(index < 2);
+      }
+      db.prepare('UPDATE users SET email = ? WHERE id = ?').run('member-fixture@example.test', 'member-fixture');
+      expect(isAdmin('missing')).toBe(false);
       recordLogin('member-fixture');
       recordLogin('member-fixture');
 

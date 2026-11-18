@@ -68,8 +68,22 @@ audits, projects, and encrypted integrations. Back up `siteradar.sqlite` and
 `.secrets-key` together; the database cannot decrypt saved integrations without
 the same key.
 
-## Important separation status
+## Free unlimited usage
 
-The worker and measurement layer have been extracted first. The HTTP API
-handlers and frontend authentication client still need to be migrated from the
-Next.js repository to this service before production deployment.
+Every account has unlimited projects, scans and saved keywords at $0.
+Crawl time and resource safeguards still apply. Checkout and billing portal
+creation are disabled. Existing account and report data is retained.
+
+## Admin workspace
+
+Open `/admin-ahm/` in the frontend. Set `ADMIN_USER_IDS` on the API to the
+comma-separated IDs of existing SiteRadar accounts authorized to administer
+the workspace. Find the intended account's ID in the existing SQLite
+`users` table. The verified initial owner is allowed by default. An explicit empty value disables admin access.
+
+The admin workspace reads account names and emails, project and scan counts,
+and saved report statistics. It uses the same session as the main workspace.
+The API checks the administrator's account ID on every read and does not allow
+admin writes through this endpoint.
+
+The directory includes registration dates, valid session counts and recorded successful logins. Login history starts with this update. A valid session does not prove the user is currently online.

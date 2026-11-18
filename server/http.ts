@@ -2,14 +2,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { db, getAudit, listAudits, saveAudit, saveProject } from "./db.ts";
+import { db, getAudit, listAudits, saveAudit } from "./db.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
-import type { Audit } from "../lib/types.ts";
+import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
+import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
+import { enqueueScan } from "./scan-queue.ts";
 
 const port = Number(process.env.PORT || 3000);
+const bindHost = process.env.BIND_HOST || "0.0.0.0";
 const allowedOrigins = new Set([
   "https://siteradar.site",
   "https://www.siteradar.site",
@@ -33,7 +36,21 @@ function currentUser(req: IncomingMessage) {
   const row = db.prepare("SELECT users.id,users.email,users.name FROM sessions JOIN users ON sessions.user_id=users.id WHERE token_hash=? AND expires_at>?").get(tokenHash(token), Date.now()) as Record<string, unknown> | undefined;
   return row ? { id: String(row.id), email: String(row.email), name: String(row.name) } : null;
 }
-async function readBody(req: IncomingMessage) { const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk)); const raw = Buffer.concat(chunks).toString("utf8"); if (raw.length > 64000) throw new Error("Request body is too large."); return raw ? JSON.parse(raw) : {}; }
+async function readRawBody(req: IncomingMessage, limit: number) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > limit) throw new BillingError(413, "Request body is too large.");
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
+}
+async function readBody(req: IncomingMessage) {
+  const raw = await readRawBody(req, 64_000);
+  return raw.length ? JSON.parse(raw.toString("utf8")) : {};
+}
 function unauthorized(res: ServerResponse) { return json(res, 401, { error: "Sign in required." }); }
 function issueSession(res: ServerResponse, userId: string) { const token = randomBytes(32).toString("hex"); db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(tokenHash(token), userId, Date.now() + 30 * 86400000); res.setHeader("Set-Cookie", `${sessionCookie}=${token}; HttpOnly; SameSite=None; Secure; Path=/; Max-Age=2592000`); }
 
@@ -47,6 +64,16 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
+    if (url.pathname.startsWith("/api/billing/") || url.pathname === "/api/billing") {
+      res.setHeader("Cache-Control", "no-store");
+      if (req.method === "GET" && url.pathname === "/api/billing") {
+        return json(res, 200, { data: await billingSummary(currentUser(req)) });
+      }
+      if (req.method === "POST" && ["/api/billing/checkout", "/api/billing/portal"].includes(url.pathname)) {
+        return json(res, 410, { error: "SiteRadar is free with unlimited usage." });
+      }
+      return json(res, 404, { error: "Not found" });
+    }
     if (url.pathname === "/api/auth/session" && req.method === "GET") return json(res, 200, { data: currentUser(req) });
     if (url.pathname === "/api/auth/sign-out" && req.method === "POST") { const token = req.headers.authorization?.slice(7) || cookie(req, sessionCookie); if (token) db.prepare("DELETE FROM sessions WHERE token_hash=?").run(tokenHash(token)); res.setHeader("Set-Cookie", `${sessionCookie}=; HttpOnly; SameSite=None; Secure; Path=/; Max-Age=0`); return json(res, 200, { ok: true }); }
     if (["/api/auth/sign-in", "/api/auth/sign-up"].includes(url.pathname) && req.method === "POST") {
@@ -55,21 +82,40 @@ const server = createServer(async (req, res) => {
       let found = db.prepare("SELECT * FROM users WHERE email=?").get(email) as Record<string, unknown> | undefined;
       if (url.pathname.endsWith("sign-up")) { if (found) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
       else if (!found || !(await verifyPassword(password, String(found.password_hash)))) return json(res, 401, { error: "Email or password is incorrect." });
-      const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); return json(res, 200, { data });
+      const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });
     }
     const current = currentUser(req);
+    if (url.pathname === "/api/admin/overview") {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
+      if (!current) return unauthorized(res);
+      if (!isAdmin(current.id) || (req.headers.origin && !allowedOrigins.has(req.headers.origin))) {
+        return json(res, 403, { error: "Admin access required." });
+      }
+      const data = adminOverview(url.searchParams);
+      return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });
+    }
     if (url.pathname === "/api/audits" && req.method === "GET") return current ? json(res, 200, { data: listAudits(current.id) }) : unauthorized(res);
     if (url.pathname === "/api/audits" && req.method === "POST") {
-      if (!current) return unauthorized(res); const parsed = auditInput.safeParse(await readBody(req)); if (!parsed.success) return json(res, 400, { error: parsed.error.issues[0]?.message || "Invalid audit configuration." }); validateTarget(parsed.data.url); const projectId = saveProject(current.id, parsed.data);
-      const active = listAudits(current.id).find(a => a.projectId === projectId && ["queued", "running"].includes(a.status)); if (active) return json(res, 200, { data: active });
-      const audit: Audit = { id: crypto.randomUUID(), ownerId: current.id, projectId, name: new URL(parsed.data.url).hostname, url: parsed.data.url, config: parsed.data, status: "queued", createdAt: new Date().toISOString(), score: null, scores: [], pages: [], findings: [], events: [{ time: new Date().toISOString(), message: "Scan queued. Waiting for the worker." }] }; saveAudit(audit); return json(res, 201, { data: audit });
+      if (!current) return unauthorized(res);
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
+        return json(res, 403, { error: "Request origin is not allowed." });
+      }
+      const parsed = auditInput.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: parsed.error.issues[0]?.message || "Invalid audit configuration." });
+      validateTarget(parsed.data.url);
+      const { status, ...result } = enqueueScan(current.id, parsed.data);
+      return json(res, status, result);
     }
     const match = url.pathname.match(/^\/api\/audits\/([^/]+)$/);
     if (match && ["GET", "PATCH"].includes(req.method || "")) { if (!current) return unauthorized(res); const audit = getAudit(match[1]); if (!audit || audit.ownerId !== current.id) return json(res, 404, { error: "Scan not found." }); if (req.method === "PATCH" && ["queued", "running"].includes(audit.status)) { audit.status = "cancelled"; audit.events.push({ time: new Date().toISOString(), message: "Cancellation requested." }); saveAudit(audit); } return json(res, 200, { data: audit }); }
-    if (url.pathname === "/api/integrations" && req.method === "GET") return current ? json(res, 200, { data: { serpapi: !!getSecret(current.id, "serpapi"), browser: true, plan: "free", unlimited: true } }) : unauthorized(res);
+    if (url.pathname === "/api/integrations" && req.method === "GET") {
+      if (!current) return unauthorized(res);
+      return json(res, 200, { data: { serpapi: !!getSecret(current.id, "serpapi"), browser: true, ...accountEntitlements(current.id) } });
+    }
     if (url.pathname === "/api/integrations" && req.method === "POST") { if (!current) return unauthorized(res); const input = await readBody(req); if (input.provider !== "serpapi" || typeof input.key !== "string" || input.key.length > 512) return json(res, 400, { error: "Invalid provider key." }); saveSecret(current.id, "serpapi", input.key.trim()); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: "Not found" });
-  } catch (error) { return json(res, 400, { error: error instanceof Error ? error.message : "Request failed." }); }
+  } catch (error) { return json(res, error instanceof BillingError ? error.status : 400, { error: error instanceof Error ? error.message : "Request failed." }); }
 });
 function shutdown() { if (shuttingDown) return; shuttingDown = true; worker.kill("SIGTERM"); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); }
-process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown); server.listen(port, "0.0.0.0", () => console.log(`SiteRadar API listening on port ${port}`));
+process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown); server.listen(port, bindHost, () => console.log(`SiteRadar API listening on port ${port}`));

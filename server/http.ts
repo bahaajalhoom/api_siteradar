@@ -9,6 +9,7 @@ import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
 import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
+import { canClaimAdminRecovery, claimAdminRecovery, hasAdminRecoveryGrant } from "./admin-recovery.ts";
 import { canVerifyAdminEmail, hasVerifiedAdminEmail, isAdminMailbox, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
@@ -183,6 +184,11 @@ const server = createServer(async (req, res) => {
       if (!req.headers["content-type"]?.startsWith("application/json")) return json(res, 415, { error: "Expected JSON." });
       const body = await readBody(req);
       const sessionHash = tokenHash(token);
+      if (body?.action === "recover") {
+        return claimAdminRecovery(current.email, current.id, body.code)
+          ? json(res, 200, { ok: true })
+          : json(res, 400, { error: "The activation code is invalid or expired." });
+      }
       if (body?.action === "verify") {
         return verifyAdminEmailCode(sessionHash, current.id, current.email, body.code)
           ? json(res, 200, { ok: true })
@@ -203,11 +209,12 @@ const server = createServer(async (req, res) => {
       }
       const token = sessionToken(req);
       if (!isAdminMailbox(current.email)) return json(res, 403, { error: "Admin access required." });
-      if (!isAdmin(current.id) && (!token || !hasVerifiedAdminEmail(tokenHash(token), current.id, current.email))) {
+      if (!isAdmin(current.id) && !hasAdminRecoveryGrant(current.id) && (!token || !hasVerifiedAdminEmail(tokenHash(token), current.id, current.email))) {
         const emailVerification = canVerifyAdminEmail(current.email);
         return json(res, 403, {
           error: emailVerification ? "Admin access required." : "Admin email verification is unavailable.",
           emailVerification,
+          adminRecovery: canClaimAdminRecovery(current.email),
         });
       }
       const data = adminOverview(url.searchParams);

@@ -1,4 +1,5 @@
 import { load } from "cheerio";
+import { archiveBacklinkSummary, archiveHost, archiveTargetHost, initArchiveBacklinks, queryArchiveBacklinks } from "./archive-backlinks.ts";
 import { db } from "./db.ts";
 import { validateTarget } from "./safe-fetch.ts";
 
@@ -9,6 +10,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS public_backlinks (
 );
 CREATE INDEX IF NOT EXISTS public_backlinks_target ON public_backlinks(target_host, lost_at, last_seen);
 `);
+initArchiveBacklinks(db);
 
 function host(url: URL) {
   return url.hostname.replace(/^www\./, "").toLowerCase();
@@ -64,8 +66,21 @@ export function observePublicBacklinks(pageUrl: string, html: string, at: string
   }
 }
 
+export function readArchiveBacklinks(target: string) {
+  const targetHost = /^https:\/\//i.test(target)
+    ? archiveHost(validateTarget(target).hostname)
+    : archiveTargetHost(target);
+  return queryArchiveBacklinks(db, targetHost);
+}
+
+export function compareArchiveBacklinkHosts(hosts: string[]) {
+  const domains = [...new Set(hosts.map(archiveTargetHost))];
+  return domains.map(domain => ({ domain, ...archiveBacklinkSummary(db, domain) }));
+}
+
 export function publicBacklinks(projectUrl: string) {
-  const target = host(validateTarget(projectUrl));
+  const project = validateTarget(projectUrl);
+  const target = host(project);
   const summary = db.prepare(`SELECT
     count(*) FILTER (WHERE lost_at IS NULL) AS active,
     count(DISTINCT source_host) FILTER (WHERE lost_at IS NULL) AS referringDomains,
@@ -74,5 +89,9 @@ export function publicBacklinks(projectUrl: string) {
   const links = db.prepare(`SELECT source, source_host AS sourceHost, target, anchor, rel,
     first_seen AS firstSeen, last_seen AS lastSeen, lost_at AS lostAt
     FROM public_backlinks WHERE target_host=? ORDER BY coalesce(lost_at, last_seen) DESC, source, target LIMIT 100`).all(target);
-  return { summary, links };
+  return {
+    summary,
+    links,
+    archive: queryArchiveBacklinks(db, archiveHost(project.hostname)),
+  };
 }

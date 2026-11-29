@@ -16,7 +16,7 @@ import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
 import { handleGoogleSearch } from "./google-search.ts";
 import { monitoringSettings, setMonitoring } from "./monitoring.ts";
 import { enqueueScan } from "./scan-queue.ts";
-import { publicBacklinks } from "./backlink-index.ts";
+import { compareArchiveBacklinkHosts, publicBacklinks } from "./backlink-index.ts";
 
 const port = Number(process.env.PORT || 3000);
 const bindHost = process.env.BIND_HOST || "0.0.0.0";
@@ -108,9 +108,20 @@ const server = createServer(async (req, res) => {
       res.setHeader("Cache-Control", "private, no-store");
       if (!current) return unauthorized(res);
       const project = getProject(backlinkProject[1], current.id);
-      return project
-        ? json(res, 200, { data: publicBacklinks(project.origin) })
-        : json(res, 404, { error: "Project not found." });
+      if (!project) return json(res, 404, { error: "Project not found." });
+      const rawCompetitors = url.searchParams.get("competitors") ?? "";
+      const competitors = rawCompetitors ? rawCompetitors.toLowerCase().split(",") : [];
+      if (competitors.length > 3 || rawCompetitors.length > 765) {
+        return json(res, 400, { error: "Provide up to three competitor domains." });
+      }
+      let archiveCompetitors;
+      try {
+        archiveCompetitors = compareArchiveBacklinkHosts(competitors);
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        return json(res, 400, { error: "Provide up to three competitor domains." });
+      }
+      return json(res, 200, { data: { ...publicBacklinks(project.origin), archiveCompetitors } });
     }
     const projectKeys = /^\/api\/projects\/([a-z0-9-]+)\/report-keys$/i.exec(url.pathname);
     if (projectKeys && (req.method === "GET" || req.method === "POST")) {

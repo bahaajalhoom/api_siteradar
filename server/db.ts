@@ -64,7 +64,9 @@ export function saveProject(ownerId: string, config: Audit["config"]) {
   const existing = db
     .prepare("SELECT id FROM projects WHERE owner_id=? AND origin=?")
     .get(ownerId, origin);
+  if (existing && config.includeUrls?.length) return String(existing.id);
   const id = existing ? String(existing.id) : crypto.randomUUID();
+  const { includeUrls, ...projectConfig } = config;
   db.prepare(
     "INSERT INTO projects(id,owner_id,origin,name,config,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,origin) DO UPDATE SET config=excluded.config",
   ).run(
@@ -72,7 +74,7 @@ export function saveProject(ownerId: string, config: Audit["config"]) {
     ownerId,
     origin,
     new URL(origin).hostname,
-    JSON.stringify(config),
+    JSON.stringify(projectConfig),
     new Date().toISOString(),
   );
   return id;

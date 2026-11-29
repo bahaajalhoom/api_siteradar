@@ -2,6 +2,8 @@ import type { AuditConfig, RankRecord } from "../lib/types.ts";
 import { getSecret } from "./secrets.ts";
 import { z } from "zod";
 const resultSchema = z.object({
+  related_searches: z.array(z.object({ query: z.string() }).catch({ query: "" })).catch([]).optional(),
+  related_questions: z.array(z.object({ question: z.string() }).catch({ question: "" })).catch([]).optional(),
   organic_results: z
     .array(
       z.object({
@@ -65,6 +67,8 @@ export async function checkRankings(
     });
     const results: RankRecord['results'] = [];
     let context: RankRecord['context'];
+    let relatedSearches: string[] | undefined;
+    let relatedQuestions: string[] | undefined;
     let offset = 0;
     let failure: string | undefined;
     try {
@@ -78,6 +82,10 @@ export async function checkRankings(
         const data = resultSchema.parse(await response.json());
         if (data.error) throw new Error('The provider rejected the search query.');
         if (!data.organic_results) throw new Error('The provider returned no parseable organic results.');
+        if (page === 0) {
+          relatedSearches = data.related_searches?.map(row => row.query.trim().slice(0, 200)).filter(Boolean).slice(0, 12);
+          relatedQuestions = data.related_questions?.map(row => row.question.trim().slice(0, 200)).filter(Boolean).slice(0, 12);
+        }
         context ??= {
           requestedLocation: query.get("location") ?? config.country,
           locationUsed: data.search_parameters?.location_used,
@@ -104,7 +112,7 @@ export async function checkRankings(
     }
     const observed = results.sort((a, b) => a.position - b.position).slice(0, 30);
     const match = observed.find(x => x.domain === domain || x.domain.endsWith(`.${domain}`));
-    records.push({phrase, position:match?.position ?? null,url:match?.url ?? null,searched:observed.length,results:observed,checkedAt:new Date().toISOString(),context,
+    records.push({phrase, position:match?.position ?? null,url:match?.url ?? null,searched:observed.length,results:observed,checkedAt:new Date().toISOString(),context,relatedSearches,relatedQuestions,
       ...(failure && (observed.length ? {coverageNote:'Partial snapshot. A later results page could not be checked.'} : {error:failure})),
     });
   }

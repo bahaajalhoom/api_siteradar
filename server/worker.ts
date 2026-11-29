@@ -1,6 +1,9 @@
 import robotsParser from "robots-parser";
 import { claimAudit, getAudit, saveAudit, db } from "./db.ts";
 import { safeFetch, validateTarget } from "./safe-fetch.ts";
+import { createCrawlLedger } from "../lib/crawl-ledger.ts";
+import { normalizeScanUrl, maxCrawlPages, defaultCrawlSeconds, defaultLighthousePages, defaultLighthouseSeconds } from "../lib/crawl-scope.ts";
+import { summarizePerformance } from "../lib/performance-summary.ts";
 import { analyzeHtml, scoreCategory } from "./checks.ts";
 import { collectCrawlInsights, collectSitemapPages } from "./crawl-insights.ts";
 import { collectCrawlStructure } from "./crawl-structure.ts";
@@ -130,8 +133,6 @@ async function run(a: Audit) {
     );
     if (robotsResponse.status !== 404 && (robotsResponse.status < 200 || robotsResponse.status >= 300))
       throw new Error(`robots.txt returned HTTP ${robotsResponse.status}; scan stopped conservatively.`);
-    if (!robots.isAllowed(start.href, "SiteRadar"))
-      throw new Error("The homepage is blocked by robots.txt.");
     event(a, "Opening isolated Chromium for rendered-page checks");
     try {
       runtime = await startAuditBrowser(a.config);
@@ -139,8 +140,14 @@ async function run(a: Audit) {
       a.measurementError = `Browser could not start: ${e instanceof Error ? e.message : "Unknown error"}`;
       event(a, a.measurementError);
     }
-    const queue = [start.href];
+    const targeted = Boolean(a.config.includeUrls?.length);
+    const seeds = a.config.includeUrls?.flatMap(url => normalizeScanUrl(url, origin) ?? []) ?? [];
+    const queue = [...new Set(targeted ? seeds : [start.href])];
     const discovered = new Set(queue);
+    const ledger = createCrawlLedger();
+    queue.forEach(ledger.discover);
+    const depthByUrl = new Map(queue.map(url => [url, 0]));
+    const depthLimit = targeted ? undefined : a.config.maxDepth;
     let queueHead = 0;
     let attempted = 0;
     let rendered = 0;
@@ -148,10 +155,10 @@ async function run(a: Audit) {
     const seen = new Set<string>();
     const analyzedUrls = new Set<string>();
     const limit = Math.min(
-      a.config.maxPages || 10000,
-      Number(process.env.CRAWLER_MAX_PAGES) || 10000,
+      targeted ? queue.length : a.config.maxPages || maxCrawlPages,
+      Number(process.env.CRAWLER_MAX_PAGES) || maxCrawlPages,
     );
-    const deadline = started + (Number(process.env.CRAWLER_MAX_SECONDS) || 300) * 1000;
+    const deadline = started + (Number(process.env.CRAWLER_MAX_SECONDS) || defaultCrawlSeconds) * 1000;
     const canCrawl = (url: string) => robots.isAllowed(url, "SiteRadar") === true;
     const readSitemap = async (url: string) => {
       if (Date.now() >= deadline || isCancelled(a.id) || !canCrawl(url)) return null;
@@ -160,7 +167,8 @@ async function run(a: Audit) {
     };
     const roots = (a.resources ?? []).filter(resource => resource.available && resource.path !== "/robots.txt" &&
       !resource.path.startsWith("/llms") && canCrawl(resource.url));
-    const sitemap = limit > 1 ? await collectSitemapPages(roots, origin, limit, readSitemap) : new Set<string>();
+    const sitemap = !targeted ? await collectSitemapPages(roots, origin, maxCrawlPages, readSitemap) : new Set<string>();
+    sitemap.forEach(ledger.discover);
     const sitemapQueue = sitemap.values();
     const crawlInsights = collectCrawlInsights(start.href, sitemap);
     const crawlStructure = collectCrawlStructure(start.href);
@@ -172,12 +180,13 @@ async function run(a: Audit) {
         event(a, "Scan cancelled; partial observations preserved.");
         return;
       }
-      const target = queue[queueHead] ?? sitemapQueue.next().value;
+      const target = queue[queueHead] ?? (depthLimit == null ? sitemapQueue.next().value : undefined);
       if (queueHead < queue.length) queueHead++;
       if (!target) break;
       if (seen.has(target)) continue;
       seen.add(target);
       if (!robots.isAllowed(target, "SiteRadar")) {
+        ledger.set(target, "robots");
         event(a, `Skipped robots-disallowed URL: ${new URL(target).pathname}`);
         continue;
       }
@@ -188,10 +197,12 @@ async function run(a: Audit) {
         crawlInsights.recordResponse(target, response);
         crawlStructure.recordResponse(target, response);
         if (!String(response.headers["content-type"]).includes("text/html")) {
+          ledger.set(target, "non_html");
           event(a, "Skipped a non-HTML response.");
           continue;
         }
         if (analyzedUrls.has(response.url)) {
+          ledger.set(target, "checked");
           event(a, `Skipped a URL already analyzed after redirect: ${new URL(response.url).pathname}`);
           continue;
         }
@@ -234,6 +245,8 @@ async function run(a: Audit) {
         analyzedUrls.add(response.url);
         seen.add(response.url);
         crawlStructure.recordPage(result.page, result.links, result.pagination);
+        ledger.set(target, "checked");
+        ledger.set(response.url, "checked");
         a.pages.push(result.page);
         a.findings.push(...result.findings);
         a.positives = [...(a.positives ?? []), ...result.positives];
@@ -251,22 +264,25 @@ async function run(a: Audit) {
             `Saved ${a.config.keywords.length} initial keyword phrases from page content.`,
           );
         }
-        for (const href of result.links) {
-          try {
-            const u = new URL(href, response.url);
-            u.hash = "";
-            if (
-              u.origin === origin &&
-              !u.search &&
-              !/\.(pdf|zip|png|jpg|webp|svg|mp4)$/i.test(u.pathname) &&
-              !discovered.has(u.href) && !seen.has(u.href) &&
-              queue.length < 10000
-            ) {
-              discovered.add(u.href);
-              queue.push(u.href);
+        if (!targeted) {
+          const nextDepth = (depthByUrl.get(target) ?? 0) + 1;
+          for (const href of result.links) {
+            if (!href.trim() || !URL.canParse(href, response.url)) continue;
+            const resolved = normalizeScanUrl(new URL(href, response.url).href, origin);
+            if (!resolved) continue;
+            const url = new URL(resolved);
+            if (url.search || /\.(pdf|zip|png|jpg|webp|svg|mp4)$/i.test(url.pathname)) continue;
+            const known = ledger.has(url.href);
+            if (!known && ledger.size() >= maxCrawlPages) {
+              ledger.markInventoryLimited();
+              continue;
             }
-          } catch {
-            /* Invalid links are not crawl targets. */
+            ledger.discover(url.href);
+            if (depthLimit != null && nextDepth > depthLimit) continue;
+            if (discovered.has(url.href) || seen.has(url.href) || queue.length >= maxCrawlPages) continue;
+            discovered.add(url.href);
+            depthByUrl.set(url.href, nextDepth);
+            queue.push(url.href);
           }
         }
         event(
@@ -274,6 +290,7 @@ async function run(a: Audit) {
           `Analyzed ${a.pages.length} page${a.pages.length === 1 ? "" : "s"}; ${a.findings.length} observations collected.`,
         );
       } catch (e) {
+        ledger.set(target, "request_failed");
         event(
           a,
           `Page unavailable: ${e instanceof Error ? e.message : "Network error"}`,
@@ -286,9 +303,12 @@ async function run(a: Audit) {
       event(a, "Scan cancelled; partial observations preserved.");
       return;
     }
+    const pendingUrls = ledger.hasPending();
+    const end = pendingUrls && a.pages.length >= limit ? "page_limit" :
+      pendingUrls && Date.now() >= deadline ? "time_limit" : "exhausted";
     a.crawlCoverage = {
-      attempted, rendered, renderFailures,
-      end: a.pages.length >= limit ? "page_limit" : Date.now() >= deadline ? "time_limit" : "exhausted",
+      attempted, rendered, renderFailures, end,
+      ...ledger.report(end, depthLimit != null),
     };
     if (!a.pages.length)
       throw new Error(
@@ -304,8 +324,8 @@ async function run(a: Audit) {
     a.positives = a.positives?.filter(p => !editorial.some(f => f.pages.some(url=>p.pages.includes(url))));
     for (const resource of a.resources ?? []) resource.content = resource.content.slice(0, 20000);
     const requested = a.config.performancePages ?? 1;
-    const maxMeasurements = Math.max(1, Math.min(100, Math.floor(Number(process.env.LIGHTHOUSE_MAX_PAGES) || 25)));
-    const performanceBudget = Math.max(35, Math.min(3600, Number(process.env.LIGHTHOUSE_MAX_SECONDS) || 240)) * 1000;
+    const maxMeasurements = Math.max(1, Math.min(100, Math.floor(Number(process.env.LIGHTHOUSE_MAX_PAGES) || defaultLighthousePages)));
+    const performanceBudget = Math.max(35, Math.min(3600, Number(process.env.LIGHTHOUSE_MAX_SECONDS) || defaultLighthouseSeconds)) * 1000;
     const candidates = [...new Set(a.pages
       .filter(page => page.status >= 200 && page.status < 300 && canCrawl(page.url))
       .map(page => page.url))];
@@ -392,22 +412,23 @@ async function run(a: Audit) {
     a.findings.sort(
       (x, y) => severity.indexOf(x.severity) - severity.indexOf(y.severity),
     );
+    const sample = summarizePerformance(a);
     a.scores = categories.map((category) => ({
       category,
       value:
         category === "Performance"
-          ? (a.performance?.score ?? null)
-          : category === "Accessibility" && a.performance
-            ? a.performance.accessibility
+          ? (sample.performance?.mean ?? null)
+          : category === "Accessibility" && sample.accessibility
+            ? sample.accessibility.mean
             : scoreCategory(a.findings, category, a.pages.length),
       note:
         category === "Performance"
-          ? a.performance
-            ? `${a.config.device} lead page · Lighthouse lab`
+          ? sample.performance
+            ? `Lighthouse mean · ${sample.measured} measured pages`
             : "Measurement unavailable · retry scan"
           : category === "Accessibility"
-            ? a.performance
-              ? "Lighthouse + axe · automated lead page checks"
+            ? sample.accessibility
+              ? `Automated Lighthouse mean · ${sample.measured} measured pages`
               : "HTML checks only · browser unavailable"
             : category === "GEO readiness"
               ? "Content structure only · not AI visibility"

@@ -44,6 +44,8 @@ describe("contextual keyword positions", () => {
     const request = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
+          related_searches: [{ query: " wooden desk accessories " }, { unexpected: true }],
+          related_questions: [{ question: "How should I organize a desk?" }],
           organic_results: [
             {
               position: 1,
@@ -66,6 +68,8 @@ describe("contextual keyword positions", () => {
     });
     expect(records?.[0].position).toBe(2);
     expect(records?.[0].searched).toBe(2);
+    expect(records?.[0].relatedSearches).toEqual(["wooden desk accessories"]);
+    expect(records?.[0].relatedQuestions).toEqual(["How should I organize a desk?"]);
     expect(request.mock.calls[0][0]).toContain("gl=us");
     expect(request.mock.calls[0][0]).toContain("device=mobile");
     expect(request.mock.calls[0][0]).toContain("location=United+States");

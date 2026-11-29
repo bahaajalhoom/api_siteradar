@@ -53,6 +53,8 @@ export type AuditConfig = {
   language: string;
   device: string;
   maxPages: number;
+  maxDepth?: number;
+  includeUrls?: string[];
   performancePages?: number;
   indexPublicBacklinks?: boolean;
   keywords: string[];
@@ -62,6 +64,8 @@ export type AuditConfig = {
 export type User = { id: string; name: string; email: string };
 export type RankRecord = {
   phrase: string;
+  relatedSearches?: string[];
+  relatedQuestions?: string[];
   position: number | null;
   checkedAt: string;
   searched: number;
@@ -132,7 +136,17 @@ export type Audit = {
   rankings?: RankRecord[];
   rankingStatus?: "ready" | "not_connected" | "failed";
   browserRendered?: boolean;
-  crawlCoverage?: { attempted: number; rendered: number; renderFailures: number; linkGraphLimited?: boolean; end: "exhausted" | "page_limit" | "time_limit" };
+  crawlCoverage?: {
+    attempted: number;
+    rendered: number;
+    renderFailures: number;
+    discovered?: number;
+    inventoryLimited?: boolean;
+    checked?: number;
+    skipped?: { reason: "robots" | "non_html" | "request_failed" | "depth" | "time_limit" | "page_limit"; count: number; examples: string[] }[];
+    linkGraphLimited?: boolean;
+    end: "exhausted" | "page_limit" | "time_limit";
+  };
 };
 export const categories: Category[] = [
   "SEO",

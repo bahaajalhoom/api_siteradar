@@ -7,6 +7,8 @@ import { analyzeDiscovery, sitemapDeclarations } from "./discovery-checks.ts";
 import { contentQuality, missingFileGuidance } from "./content-quality.ts";
 import { semanticReview } from "./semantic-review.ts";
 import { categories, type Audit, type AuditResource, type PositiveSignal } from "../lib/types.ts";
+import { observePublicBacklinks } from "./backlink-index.ts";
+import { renderedIndexingChanges } from "./rendered-indexing.ts";
 import { startAuditBrowser } from "./browser-audit.ts";
 import { compareMonitoredAudit, queueDueMonitoring } from "./monitoring.ts";
 import { checkRankings } from "./rankings.ts";
@@ -25,10 +27,18 @@ for (const file of [".env.local", ".env"]) {
   }
 }
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const lastProgressWrite = new WeakMap<Audit, number>();
+const getStatus = db.prepare("SELECT status FROM audits WHERE id=?");
+const isCancelled = (id: string) => getStatus.get(id)?.status === "cancelled";
 function event(a: Audit, message: string) {
-  if (getAudit(a.id)?.status === "cancelled") a.status = "cancelled";
-  a.events.push({ time: new Date().toISOString(), message });
-  saveAudit(a);
+  if (isCancelled(a.id)) a.status = "cancelled";
+  const now = Date.now();
+  a.events.push({ time: new Date(now).toISOString(), message });
+  if (a.events.length > 250) a.events.splice(0, a.events.length - 250);
+  if (a.status !== "running" || now - (lastProgressWrite.get(a) ?? 0) >= 1500) {
+    saveAudit(a);
+    lastProgressWrite.set(a, now);
+  }
 }
 async function inspectResource(origin: string, path: string): Promise<AuditResource> {
   const url = `${origin}${path}`;
@@ -129,7 +139,13 @@ async function run(a: Audit) {
       event(a, a.measurementError);
     }
     const queue = [start.href];
+    const discovered = new Set(queue);
+    let queueHead = 0;
+    let attempted = 0;
+    let rendered = 0;
+    let renderFailures = 0;
     const seen = new Set<string>();
+    const analyzedUrls = new Set<string>();
     const limit = Math.min(
       a.config.maxPages || 10000,
       Number(process.env.CRAWLER_MAX_PAGES) || 10000,
@@ -137,7 +153,7 @@ async function run(a: Audit) {
     const deadline = started + (Number(process.env.CRAWLER_MAX_SECONDS) || 300) * 1000;
     const canCrawl = (url: string) => robots.isAllowed(url, "SiteRadar") === true;
     const readSitemap = async (url: string) => {
-      if (Date.now() >= deadline || getAudit(a.id)?.status === "cancelled" || !canCrawl(url)) return null;
+      if (Date.now() >= deadline || isCancelled(a.id) || !canCrawl(url)) return null;
       const response = await safeFetch(url, origin, 0, canCrawl).catch(() => null);
       return response && response.status >= 200 && response.status < 300 ? response.body : null;
     };
@@ -149,12 +165,13 @@ async function run(a: Audit) {
     while (
       a.pages.length < limit && Date.now() < deadline
     ) {
-      if (getAudit(a.id)?.status === "cancelled") {
+      if (isCancelled(a.id)) {
         a.status = "cancelled";
         event(a, "Scan cancelled; partial observations preserved.");
         return;
       }
-      const target = queue.shift() ?? sitemapQueue.next().value;
+      const target = queue[queueHead] ?? sitemapQueue.next().value;
+      if (queueHead < queue.length) queueHead++;
       if (!target) break;
       if (seen.has(target)) continue;
       seen.add(target);
@@ -162,6 +179,7 @@ async function run(a: Audit) {
         event(a, `Skipped robots-disallowed URL: ${new URL(target).pathname}`);
         continue;
       }
+      attempted++;
       event(a, `Fetching ${new URL(target).pathname}`);
       try {
         const response = await safeFetch(target, origin, 0, canCrawl);
@@ -170,12 +188,33 @@ async function run(a: Audit) {
           event(a, "Skipped a non-HTML response.");
           continue;
         }
+        if (analyzedUrls.has(response.url)) {
+          event(a, `Skipped a URL already analyzed after redirect: ${new URL(response.url).pathname}`);
+          continue;
+        }
+        if (a.config.indexPublicBacklinks && a.pages.length < 1000 && response.status === 200) {
+          try {
+            const robotsHeader = String(response.headers["x-robots-tag"] ?? "");
+            if (!/\b(noindex|nofollow|none)\b/i.test(robotsHeader)) {
+              observePublicBacklinks(response.url, response.body, new Date().toISOString());
+            }
+          } catch (error) {
+            console.error("Could not update the public backlink index:", error instanceof Error ? error.name : "UnknownError");
+          }
+        }
         let html = response.body;
+        let renderedPage = false;
         if (runtime) {
           try {
             html = await runtime.render(response.url);
             a.browserRendered = true;
+            rendered++;
+            renderedPage = true;
+            if (response.status >= 200 && response.status < 300) {
+              a.findings.push(...renderedIndexingChanges(response.url, response.body, html));
+            }
           } catch (e) {
+            renderFailures++;
             event(
               a,
               `Rendered check unavailable for this page; using HTML: ${e instanceof Error ? e.message : "Browser error"}`,
@@ -184,10 +223,13 @@ async function run(a: Audit) {
         }
         const result = analyzeHtml(html, response.url, response.status);
         if(snippets.length<3)snippets.push({url:response.url,text:`Title: ${result.page.title}\nDescription: ${result.page.description}\nContent: ${result.content}`});
+        result.page.rendered = renderedPage;
         result.page.linkCounts = crawlInsights.recordPage({
           url: result.page.url, indexable: result.page.indexable, links: result.links,
-          contentFingerprint: result.contentFingerprint,
+          contentFingerprint: result.contentFingerprint, arabicFingerprint: result.arabicFingerprint,
         });
+        analyzedUrls.add(response.url);
+        seen.add(response.url);
         a.pages.push(result.page);
         a.findings.push(...result.findings);
         a.positives = [...(a.positives ?? []), ...result.positives];
@@ -213,10 +255,12 @@ async function run(a: Audit) {
               u.origin === origin &&
               !u.search &&
               !/\.(pdf|zip|png|jpg|webp|svg|mp4)$/i.test(u.pathname) &&
-              !seen.has(u.href) &&
+              !discovered.has(u.href) && !seen.has(u.href) &&
               queue.length < 10000
-            )
+            ) {
+              discovered.add(u.href);
               queue.push(u.href);
+            }
           } catch {
             /* Invalid links are not crawl targets. */
           }
@@ -233,11 +277,15 @@ async function run(a: Audit) {
       }
       await pause(500);
     }
-    if (getAudit(a.id)?.status === "cancelled") {
+    if (isCancelled(a.id)) {
       a.status = "cancelled";
       event(a, "Scan cancelled; partial observations preserved.");
       return;
     }
+    a.crawlCoverage = {
+      attempted, rendered, renderFailures,
+      end: a.pages.length >= limit ? "page_limit" : Date.now() >= deadline ? "time_limit" : "exhausted",
+    };
     if (!a.pages.length)
       throw new Error(
         "No HTML pages could be analyzed. Review robots.txt, access restrictions, or the URL.",
@@ -251,26 +299,35 @@ async function run(a: Audit) {
     // A format-only pass must not survive a failed editorial review for that file.
     a.positives = a.positives?.filter(p => !editorial.some(f => f.pages.some(url=>p.pages.includes(url))));
     for (const resource of a.resources ?? []) resource.content = resource.content.slice(0, 20000);
+    const requested = a.config.performancePages ?? 1;
+    const maxMeasurements = Math.max(1, Math.min(100, Math.floor(Number(process.env.LIGHTHOUSE_MAX_PAGES) || 25)));
+    const performanceBudget = Math.max(35, Math.min(3600, Number(process.env.LIGHTHOUSE_MAX_SECONDS) || 240)) * 1000;
+    const candidates = [...new Set(a.pages
+      .filter(page => page.status >= 200 && page.status < 300 && canCrawl(page.url))
+      .map(page => page.url))];
+    const selected = candidates.slice(0, Math.min(requested || maxMeasurements, maxMeasurements));
+    a.performanceCoverage = { eligible: candidates.length, requested, selected: selected.length, measurements: [] };
     if (runtime) {
-      event(
-        a,
-        `Running ${a.config.device.toLowerCase()} Lighthouse and axe on the homepage`,
-      );
-      try {
-        const measured = await runtime.measure();
-        a.performance = measured.performance;
-        a.findings.push(...measured.findings);
-        event(
-          a,
-          `Homepage performance measured: ${measured.performance.score}/100. Automated accessibility: ${measured.performance.accessibility}/100.`,
-        );
-      } catch (e) {
-        a.measurementError =
-          e instanceof Error ? e.message : "The browser measurement failed.";
-        event(a, `Measurement needs retry: ${a.measurementError}`);
+      const measurementDeadline = Date.now() + performanceBudget;
+      for (const [index, url] of selected.entries()) {
+        if (isCancelled(a.id) || Date.now() >= measurementDeadline) break;
+        event(a, `Running Lighthouse on page ${index + 1} of ${selected.length}: ${new URL(url).pathname}`);
+        try {
+          const measured = await runtime.measure(url, index === 0);
+          a.performanceCoverage.measurements.push({ url, report: measured.performance });
+          if (index === 0) a.performance = measured.performance;
+          a.findings.push(...measured.findings);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "The browser measurement failed.";
+          a.performanceCoverage.measurements.push({ url, error: message });
+          if (index === 0) a.measurementError = message;
+          event(a, `Measurement unavailable for ${new URL(url).pathname}: ${message}`);
+        }
       }
+      const measured = a.performanceCoverage.measurements.filter(entry => entry.report).length;
+      event(a, `Lighthouse measured ${measured} of ${selected.length} selected pages (${candidates.length} eligible).`);
     }
-    if (getAudit(a.id)?.status === "cancelled") {
+    if (isCancelled(a.id)) {
       a.status = "cancelled";
       event(a, "Scan cancelled; collected evidence preserved.");
       return;
@@ -292,13 +349,13 @@ async function run(a: Audit) {
           : "Keywords saved. Open a keyword on Google from the report to check it manually.",
       );
     }
-    if(getAudit(a.id)?.status === 'cancelled') { a.status='cancelled'; return; }
+    if(isCancelled(a.id)) { a.status='cancelled'; return; }
     event(a, 'Reviewing sampled page content, discovery files and up to four keywords with Ollama');
     const semantic=await semanticReview(a,snippets);
     a.semanticReview=semantic.review;
     a.findings.push(...semantic.findings);
     event(a, semantic.review.status==='completed' ? 'AI editorial review ready; suggestions require human review.' : `AI editorial review ${semantic.review.status}; technical measurements preserved.`);
-    if(getAudit(a.id)?.status === 'cancelled') { a.status='cancelled'; return; }
+    if(isCancelled(a.id)) { a.status='cancelled'; return; }
     a.findings.push(...crawlInsights.findings());
     const grouped = new Map<string, (typeof a.findings)[number]>();
     for (const finding of a.findings) {
@@ -335,11 +392,11 @@ async function run(a: Audit) {
       note:
         category === "Performance"
           ? a.performance
-            ? `${a.config.device} homepage · Lighthouse lab`
+            ? `${a.config.device} lead page · Lighthouse lab`
             : "Measurement unavailable · retry scan"
           : category === "Accessibility"
             ? a.performance
-              ? "Lighthouse + axe · automated homepage checks"
+              ? "Lighthouse + axe · automated lead page checks"
               : "HTML checks only · browser unavailable"
             : category === "GEO readiness"
               ? "Content structure only · not AI visibility"

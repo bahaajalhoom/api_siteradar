@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { db, getAudit, listAudits, saveAudit } from "./db.ts";
+import { db, getProject, getAudit, listAudits, saveAudit } from "./db.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
@@ -15,6 +15,7 @@ import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
 import { handleGoogleSearch } from "./google-search.ts";
 import { monitoringSettings, setMonitoring } from "./monitoring.ts";
 import { enqueueScan } from "./scan-queue.ts";
+import { publicBacklinks } from "./backlink-index.ts";
 
 const port = Number(process.env.PORT || 3000);
 const bindHost = process.env.BIND_HOST || "0.0.0.0";
@@ -100,6 +101,15 @@ const server = createServer(async (req, res) => {
       const key = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
       const data = key ? readClientReport(key) : null;
       return data ? json(res, 200, { data }) : json(res, 401, { error: "Invalid report access key." });
+    }
+    const backlinkProject = /^\/api\/projects\/([a-z0-9-]+)\/backlinks$/i.exec(url.pathname);
+    if (backlinkProject && req.method === "GET") {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (!current) return unauthorized(res);
+      const project = getProject(backlinkProject[1], current.id);
+      return project
+        ? json(res, 200, { data: publicBacklinks(project.origin) })
+        : json(res, 404, { error: "Project not found." });
     }
     const projectKeys = /^\/api\/projects\/([a-z0-9-]+)\/report-keys$/i.exec(url.pathname);
     if (projectKeys && (req.method === "GET" || req.method === "POST")) {

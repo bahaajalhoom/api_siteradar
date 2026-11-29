@@ -34,15 +34,16 @@ export async function collectSitemapPages(
   const pages = new Set<string>();
   const seen = new Set(roots.map(root => root.url));
   const queue = roots.map(root => ({ content: root.content, depth: 0 }));
+  const maxChildSitemaps = 24;
   let children = 0;
   for (const sitemap of queue) {
     for (const url of sitemapPageUrls(sitemap.content, origin, limit)) {
       if (pages.size >= limit) return pages;
       pages.add(url);
     }
-    if (sitemap.depth >= 2 || children >= 6 || pages.size >= limit) continue;
+    if (sitemap.depth >= 2 || children >= maxChildSitemaps || pages.size >= limit) continue;
     for (const child of parseSitemap(sitemap.content, origin, "sitemapindex > sitemap > loc", 50)) {
-      if (children >= 6) break;
+      if (children >= maxChildSitemaps) break;
       if (seen.has(child)) continue;
       seen.add(child);
       children++;
@@ -53,7 +54,7 @@ export async function collectSitemapPages(
   return pages;
 }
 
-type PageObservation = { url: string; links: string[]; contentFingerprint: string | null; indexable: boolean };
+type PageObservation = { url: string; links: string[]; contentFingerprint: string | null; arabicFingerprint?: string | null; indexable: boolean };
 type ResponseObservation = { url: string; status: number; redirectChain?: string[] };
 
 export function collectCrawlInsights(start: string, sitemap = new Set<string>()) {
@@ -61,6 +62,7 @@ export function collectCrawlInsights(start: string, sitemap = new Set<string>())
   const inbound = new Map<string, Set<string>>();
   const broken = new Map<string, number>();
   const duplicateGroups = new Map<string, Set<string>>();
+  const arabicGroups = new Map<string, Map<string, string>>();
   const sitemapPages = new Set<string>();
   const redirects = new Map<string, string[]>();
   const redirectedSitemapPages = new Map<string, Set<string>>();
@@ -106,6 +108,11 @@ export function collectCrawlInsights(start: string, sitemap = new Set<string>())
         const pages = duplicateGroups.get(page.contentFingerprint) ?? new Set<string>();
         pages.add(source);
         duplicateGroups.set(page.contentFingerprint, pages);
+        if (page.arabicFingerprint) {
+          const matches = arabicGroups.get(page.arabicFingerprint) ?? new Map<string, string>();
+          matches.set(source, page.contentFingerprint);
+          arabicGroups.set(page.arabicFingerprint, matches);
+        }
       }
     }
     return { internal: internal.size, external: external.size };
@@ -132,6 +139,12 @@ export function collectCrawlInsights(start: string, sitemap = new Set<string>())
       add("CRAWL-DUPLICATE-001", "Pages have identical main text", "SEO", "Low", urls,
         `${urls.size} distinct URLs share the same normalized main text. ${[...urls].slice(0, 4).join(" · ")}`,
         "Review whether these pages serve separate purposes. Consolidate duplicates or declare the preferred canonical page when appropriate.", "Needs review");
+    }
+    for (const pages of arabicGroups.values()) {
+      if (new Set(pages.values()).size < 2) continue;
+      add("AR-CRAWL-DUPLICATE-001", "Arabic pages match after removing diacritics and elongation", "SEO", "Low", pages.keys(),
+        `${pages.size} URLs share the same Arabic-normalized main text. ${[...pages.keys()].slice(0, 4).join(" · ")}`,
+        "Review whether these Arabic URLs are deliberately separate. Retain required versions and consolidate or canonicalize redundant versions where appropriate.", "Needs review");
     }
     for (const url of sitemapPages) {
       if (linkedSitemapPages.has(url) || [...(redirectedSitemapPages.get(url) ?? [])].some(alias => inbound.has(alias))) continue;

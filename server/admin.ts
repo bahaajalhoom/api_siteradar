@@ -15,6 +15,7 @@ const pageSize = 30;
 const ownerAccountIds = [
   "896602f3-c18d-46f0-b90a-c800b2dc988f",
   "de9c9145-5f7e-475b-b969-31dedd1d8563",
+  "321acc8a-0a30-4620-9747-1d79daf30932",
 ];
 const configuredAdminIds = process.env.ADMIN_USER_IDS?.split(",").map(id => id.trim()).filter(Boolean);
 const adminIds = new Set(configuredAdminIds ?? ownerAccountIds);

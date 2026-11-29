@@ -81,13 +81,13 @@ export async function startAuditBrowser(config: AuditConfig) {
       await page.waitForTimeout(700);
       return await page.content();
     }
-    async function measure(): Promise<{
+    async function measure(url = config.url, includeAxe = true): Promise<{
       performance: PerformanceReport;
       findings: Finding[];
     }> {
-      await render(config.url);
-      const axe = await new AxeBuilder({ page }).analyze();
-      const findings: Finding[] = axe.violations.map((v) => ({
+      if (new URL(url).origin !== origin) throw new Error("Page is outside project scope.");
+      const axe = includeAxe ? await render(url).then(() => new AxeBuilder({ page }).analyze()) : null;
+      const findings: Finding[] = (axe?.violations ?? []).map((v) => ({
         id: crypto.randomUUID(),
         rule: `AXE-${v.id}`,
         title: v.help,
@@ -100,7 +100,7 @@ export async function startAuditBrowser(config: AuditConfig) {
               : v.impact === "moderate"
                 ? "Medium"
                 : "Low",
-        pages: [config.url],
+        pages: [url],
         evidence: v.nodes
           .slice(0, 5)
           .map(
@@ -113,7 +113,7 @@ export async function startAuditBrowser(config: AuditConfig) {
         kind: "Observed",
       }));
       const result = await lighthouse(
-        config.url,
+        url,
         {
           port: chrome!.port,
           output: "json",
@@ -134,6 +134,8 @@ export async function startAuditBrowser(config: AuditConfig) {
             "Lighthouse did not produce a report.",
         );
       const lhr = result.lhr;
+      if (new URL(lhr.finalDisplayedUrl).origin !== origin) throw new Error("Measurement left the project origin.");
+      if (lhr.categories.performance?.score == null) throw new Error("Lighthouse returned no performance score.");
       const metric = (id: string) => lhr.audits[id]?.numericValue ?? null;
       const performance: PerformanceReport = {
         score: Math.round((lhr.categories.performance?.score ?? 0) * 100),
@@ -168,7 +170,7 @@ export async function startAuditBrowser(config: AuditConfig) {
             title: a.title,
             category: "Performance",
             severity: (a.numericValue ?? 0) > 1000 ? "High" : "Medium",
-            pages: [config.url],
+            pages: [url],
             evidence: `Lighthouse: ${a.displayValue ?? "Failed opportunity check"}. Measured ${lhr.fetchTime}.`,
             recommendation: a.description,
             effort: "Review required",

@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS auth_attempts(ip TEXT PRIMARY KEY,attempts INTEGER NO
 export function saveAudit(audit: Audit) {
   audit=withResourceIds(audit);
   db.prepare(
-    "INSERT INTO audits (id,status,created_at,body,owner_id) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,body=excluded.body,owner_id=excluded.owner_id",
+    "INSERT INTO audits (id,status,created_at,body,owner_id) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,body=excluded.body,owner_id=excluded.owner_id WHERE audits.status <> 'cancelled' OR excluded.status = 'cancelled'",
   ).run(
     audit.id,
     audit.status,

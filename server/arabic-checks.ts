@@ -65,14 +65,22 @@ export function checkArabicHtml($: CheerioAPI, title: string, text: string, page
       "Inspect the source text and confirm that saved content and HTTP encoding use UTF-8.",
       "Needs review");
 
-  const charset = $("meta[charset]").first().attr("charset")?.trim();
+  const modernCharset = $("meta[charset]").first().attr("charset")?.trim();
+  const legacyCharset = modernCharset ? undefined : $('head meta[http-equiv="content-type" i][content]')
+    .toArray().map(meta => {
+      const content = $(meta).attr("content") ?? "";
+      const match = /^\s*text\/html\s*;\s*charset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;"'=]+))/i.exec(content);
+      return (match?.[1] ?? match?.[2] ?? match?.[3])?.trim();
+    }).find(Boolean);
+  const charset = modernCharset || legacyCharset;
   if (charset && !/^utf-8$/i.test(charset))
     add("AR-CHARSET-001", "Arabic page declares a non-UTF-8 charset", "Technical", "Low",
-      `HTML meta charset="${charset}".`,
+      modernCharset ? `HTML meta charset="${charset}".` : `HTML meta http-equiv="Content-Type" declares charset="${charset}".`,
       "Review the HTTP Content-Type and source encoding before migrating both the content and its declaration to UTF-8.",
       "Needs review");
-
 }
+
+const localizedLanguageTag = /^(ar|en)(?:-[a-z]{4})?(?:-[a-z]{2})?$/i;
 
 function reportLocalizedAlternates($: CheerioAPI, pageUrl: string, canonical: string, lang: string, add: AddFinding) {
   const malformed = new Set<string>();
@@ -88,7 +96,7 @@ function reportLocalizedAlternates($: CheerioAPI, pageUrl: string, canonical: st
   $('link[rel~="alternate" i][hreflang]').each((_, el) => {
     const value = $(el).attr("hreflang")?.trim().toLowerCase() ?? "";
     if (!/^(ar|en)(?:[-_]|$)/i.test(value)) return;
-    if (!/^(ar|en)(?:-[a-z]{4})?(?:-[a-z]{2})?$/i.test(value)) malformed.add(value);
+    if (!localizedLanguageTag.test(value)) malformed.add(value);
     const href = localizedUrl($(el).attr("href")?.trim() ?? "");
     if (!href) {
       missingUrls.add(value);
@@ -116,8 +124,25 @@ function reportLocalizedAlternates($: CheerioAPI, pageUrl: string, canonical: st
       "Choose one preferred URL per language and region on this page.", "Needs review");
 
   const primary = lang.split("-")[0].toLowerCase();
+  if (primary !== "ar" && primary !== "en") return;
+
+  const current = localizedUrl(pageUrl);
   const preferred = localizedUrl(canonical.trim(), pageUrl);
-  if (!preferred || preferred === pageUrl || !["ar", "en"].includes(primary)) return;
+  if (current && (!canonical.trim() || preferred === current)) {
+    const validAlternates = [...languageUrls].filter(([tag]) => localizedLanguageTag.test(tag));
+    const hasTranslation = validAlternates.some(([tag, urls]) =>
+      tag.split("-")[0] !== primary && [...urls].some(url => url !== current),
+    );
+    const hasSelfReference = validAlternates.some(([tag, urls]) =>
+      tag.split("-")[0] === primary && urls.has(current),
+    );
+    if (hasTranslation && !hasSelfReference)
+      add("AR-HREFLANG-004", "Language alternates are missing a self-reference", "SEO", "Low",
+        `HTML lang="${lang}" lists a translated alternate but no same-language alternate for ${pageUrl}.`,
+        "Add an HTML hreflang alternate for this page using its own language and full URL.", "Needs review");
+  }
+
+  if (!preferred || preferred === current) return;
   const matching = [...languageUrls].filter(([, values]) => values.has(preferred)).map(([key]) => key.split("-")[0]);
   if (matching.length && !matching.includes(primary))
     add("AR-CANONICAL-001", "Canonical points to an alternate language", "SEO", "Low",

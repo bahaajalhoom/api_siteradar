@@ -11,9 +11,13 @@ export function recordLogin(userId: string) {
 }
 
 const pageSize = 30;
-// The initial owner was verified against the existing production account.
-// An explicit environment value overrides the default allowlist.
-const adminIds = new Set((process.env.ADMIN_USER_IDS ?? "896602f3-c18d-46f0-b90a-c800b2dc988f").split(',').map(id => id.trim()).filter(Boolean));
+// Explicit deployment configuration overrides the confirmed owner accounts.
+const ownerAccountIds = [
+  "896602f3-c18d-46f0-b90a-c800b2dc988f",
+  "de9c9145-5f7e-475b-b969-31dedd1d8563",
+];
+const configuredAdminIds = process.env.ADMIN_USER_IDS?.split(",").map(id => id.trim()).filter(Boolean);
+const adminIds = new Set(configuredAdminIds ?? ownerAccountIds);
 
 export function isAdmin(userId: string) {
   return adminIds.has(userId);

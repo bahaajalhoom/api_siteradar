@@ -8,5 +8,6 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["server/**/*.ts", "lib/**/*.ts"]
+  "include": ["server/**/*.ts", "lib/**/*.ts"],
+  "exclude": ["server/auth.ts"]
 }

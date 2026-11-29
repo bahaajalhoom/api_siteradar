@@ -2,11 +2,13 @@ import robotsParser from "robots-parser";
 import { claimAudit, getAudit, saveAudit, db } from "./db.ts";
 import { safeFetch, validateTarget } from "./safe-fetch.ts";
 import { analyzeHtml, scoreCategory } from "./checks.ts";
+import { collectCrawlInsights, collectSitemapPages } from "./crawl-insights.ts";
 import { analyzeDiscovery, sitemapDeclarations } from "./discovery-checks.ts";
 import { contentQuality, missingFileGuidance } from "./content-quality.ts";
 import { semanticReview } from "./semantic-review.ts";
 import { categories, type Audit, type AuditResource, type PositiveSignal } from "../lib/types.ts";
 import { startAuditBrowser } from "./browser-audit.ts";
+import { compareMonitoredAudit, queueDueMonitoring } from "./monitoring.ts";
 import { checkRankings } from "./rankings.ts";
 import { saveProject } from "./db.ts";
 import {
@@ -76,7 +78,11 @@ async function run(a: Audit) {
     if (a.config.keywords.length) a.config.keywordSource = "provided";
     event(a, "Validating public DNS and checking robots.txt");
     const robotsResponse = await safeFetch(`${origin}/robots.txt`, origin);
-    const robots = robotsParser(
+    // The CommonJS package exports a callable function at runtime.
+    const parseRobots = robotsParser as unknown as (url: string, text: string) => {
+      isAllowed(url: string, agent: string): boolean | undefined;
+    };
+    const robots = parseRobots(
       `${origin}/robots.txt`,
       robotsResponse.status === 404 ? "" : robotsResponse.body,
     );
@@ -128,18 +134,28 @@ async function run(a: Audit) {
       a.config.maxPages || 10000,
       Number(process.env.CRAWLER_MAX_PAGES) || 10000,
     );
+    const deadline = started + (Number(process.env.CRAWLER_MAX_SECONDS) || 300) * 1000;
+    const canCrawl = (url: string) => robots.isAllowed(url, "SiteRadar") === true;
+    const readSitemap = async (url: string) => {
+      if (Date.now() >= deadline || getAudit(a.id)?.status === "cancelled" || !canCrawl(url)) return null;
+      const response = await safeFetch(url, origin, 0, canCrawl).catch(() => null);
+      return response && response.status >= 200 && response.status < 300 ? response.body : null;
+    };
+    const roots = (a.resources ?? []).filter(resource => resource.available && resource.path !== "/robots.txt" &&
+      !resource.path.startsWith("/llms") && canCrawl(resource.url));
+    const sitemap = limit > 1 ? await collectSitemapPages(roots, origin, limit, readSitemap) : new Set<string>();
+    const sitemapQueue = sitemap.values();
+    const crawlInsights = collectCrawlInsights(start.href, sitemap);
     while (
-      queue.length &&
-      a.pages.length < limit &&
-      Date.now() - started <
-        (Number(process.env.CRAWLER_MAX_SECONDS) || 300) * 1000
+      a.pages.length < limit && Date.now() < deadline
     ) {
       if (getAudit(a.id)?.status === "cancelled") {
         a.status = "cancelled";
         event(a, "Scan cancelled; partial observations preserved.");
         return;
       }
-      const target = queue.shift()!;
+      const target = queue.shift() ?? sitemapQueue.next().value;
+      if (!target) break;
       if (seen.has(target)) continue;
       seen.add(target);
       if (!robots.isAllowed(target, "SiteRadar")) {
@@ -148,7 +164,8 @@ async function run(a: Audit) {
       }
       event(a, `Fetching ${new URL(target).pathname}`);
       try {
-        const response = await safeFetch(target, origin);
+        const response = await safeFetch(target, origin, 0, canCrawl);
+        crawlInsights.recordResponse(target, response);
         if (!String(response.headers["content-type"]).includes("text/html")) {
           event(a, "Skipped a non-HTML response.");
           continue;
@@ -167,6 +184,10 @@ async function run(a: Audit) {
         }
         const result = analyzeHtml(html, response.url, response.status);
         if(snippets.length<3)snippets.push({url:response.url,text:`Title: ${result.page.title}\nDescription: ${result.page.description}\nContent: ${result.content}`});
+        result.page.linkCounts = crawlInsights.recordPage({
+          url: result.page.url, indexable: result.page.indexable, links: result.links,
+          contentFingerprint: result.contentFingerprint,
+        });
         a.pages.push(result.page);
         a.findings.push(...result.findings);
         a.positives = [...(a.positives ?? []), ...result.positives];
@@ -241,7 +262,7 @@ async function run(a: Audit) {
         a.findings.push(...measured.findings);
         event(
           a,
-          `Homepage performance measured: ${a.performance.score}/100. Automated accessibility: ${a.performance.accessibility}/100.`,
+          `Homepage performance measured: ${measured.performance.score}/100. Automated accessibility: ${measured.performance.accessibility}/100.`,
         );
       } catch (e) {
         a.measurementError =
@@ -257,7 +278,7 @@ async function run(a: Audit) {
     if (a.ownerId) {
       saveProject(a.ownerId, a.config);
       event(a, "Checking keyword search-provider connection");
-      const ranks = await checkRankings(a.ownerId, a.config);
+      const ranks = await checkRankings(a.ownerId, a.config, a.scheduled === true);
       a.rankings = ranks ?? [];
       a.rankingStatus = ranks
         ? ranks.length === 0 || ranks.some((r) => !r.error)
@@ -278,6 +299,7 @@ async function run(a: Audit) {
     a.findings.push(...semantic.findings);
     event(a, semantic.review.status==='completed' ? 'AI editorial review ready; suggestions require human review.' : `AI editorial review ${semantic.review.status}; technical measurements preserved.`);
     if(getAudit(a.id)?.status === 'cancelled') { a.status='cancelled'; return; }
+    a.findings.push(...crawlInsights.findings());
     const grouped = new Map<string, (typeof a.findings)[number]>();
     for (const finding of a.findings) {
       const existing = grouped.get(finding.rule);
@@ -288,7 +310,7 @@ async function run(a: Audit) {
           existing.recommendation += `\n\n${finding.pages[0]}:\n${finding.recommendation}`;
       } else grouped.set(finding.rule, { ...finding });
     }
-    a.findings = [...grouped.values()];
+    a.findings = [...grouped.values()].map(finding => ({ ...finding, pages: [...new Set(finding.pages)] }));
     const groupedPositives = new Map<string, PositiveSignal>();
     for (const positive of a.positives ?? []) {
       const existing = groupedPositives.get(positive.rule);
@@ -329,6 +351,7 @@ async function run(a: Audit) {
     a.score = scores.length
       ? Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length)
       : null;
+    compareMonitoredAudit(a, crawlInsights.missingResponses());
     a.status = "completed";
     a.completedAt = new Date().toISOString();
     event(
@@ -363,6 +386,11 @@ while (!stopping) {
     }
     await recoverInterruptedRuns();
     console.log("Worker lease acquired. Processing saved queue.");
+  }
+  try {
+    queueDueMonitoring();
+  } catch (error) {
+    console.error("Could not queue scheduled audit:", error instanceof Error ? error.name : "UnknownError");
   }
   const a = claimAudit();
   if (a) await run(a);

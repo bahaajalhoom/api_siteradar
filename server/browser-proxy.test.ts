@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import http from "node:http";
-import { startBrowserProxy } from "./browser-proxy";
+import { startBrowserProxy } from "./browser-proxy.ts";
 describe("browser network isolation", () => {
   it.each([
     "127.0.0.1:443",

@@ -90,3 +90,29 @@ verify email ownership, so public signup with this domain also grants admin acce
 The endpoint only reads administration data.
 
 The directory includes registration dates, valid session counts and recorded successful logins. Login history starts with this update. A valid session does not prove the user is currently online.
+
+## Scheduled project monitoring
+
+Enable monitoring in a project's Overview. The existing worker queues one audit
+per due project and stores comparison alerts in the generated report. Scheduled
+search snapshots use the account's own SerpApi integration and credits. Keep
+`DATA_DIR` and its encryption key on the persistent volume across restarts.
+
+## Search Console and GA4
+
+Enable the Google Search Console API, Google Analytics Admin API and Google
+Analytics Data API in the Google Cloud project. Configure a web OAuth client
+with the exact `GOOGLE_OAUTH_CALLBACK_URL` as an authorized redirect URI. Set
+`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and the callback and
+frontend origin variables from `.env.example`. The frontend connects from
+Integrations using read-only scopes. Access requires a Google account with
+permission to the selected properties and a signed-in SiteRadar session.
+Verify the Google consent configuration before making the integration public.
+
+## Client report API
+
+Project owners can create and revoke 30-day report keys in the project's
+Overview. Clients open the frontend's `/client-report/` and paste the key.
+Automation may instead read `GET /api/pro/client-report` with the key as the
+Bearer token. The response is limited to recent completed report summaries
+for one project. Keys are returned once and stored as hashes.

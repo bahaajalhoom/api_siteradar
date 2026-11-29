@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import type { Audit } from "../lib/types";
-import type { Project } from '../lib/types';
+import type { Audit } from "../lib/types.ts";
+import type { Project } from '../lib/types.ts';
 import { withResourceIds } from './resource-ids.ts';
 // In production DATA_DIR must point to a persistent volume. The container's
 // filesystem is ephemeral and must never be used as the source of truth.

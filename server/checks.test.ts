@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { analyzeHtml, scoreCategory } from "./checks";
-import { isPublicAddress, validateTarget } from "./safe-fetch";
-import { auditInput } from "./contracts";
-import { repairPrompt } from "../lib/types";
-import { exampleAudit } from "../lib/example";
+import { analyzeHtml, scoreCategory } from "./checks.ts";
+import { isPublicAddress, validateTarget } from "./safe-fetch.ts";
+import { auditInput } from "./contracts.ts";
+import { repairPrompt } from "../lib/types.ts";
+import { exampleAudit } from "./test-audit.ts";
 describe("target policy", () => {
   it.each([
     "https://localhost",

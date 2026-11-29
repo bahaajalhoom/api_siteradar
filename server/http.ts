@@ -9,6 +9,10 @@ import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
 import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
+import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
+import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
+import { handleGoogleSearch } from "./google-search.ts";
+import { monitoringSettings, setMonitoring } from "./monitoring.ts";
 import { enqueueScan } from "./scan-queue.ts";
 
 const port = Number(process.env.PORT || 3000);
@@ -85,6 +89,76 @@ const server = createServer(async (req, res) => {
       const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });
     }
     const current = currentUser(req);
+    if (url.pathname === "/api/pro/client-report" && req.method === "GET") {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
+      const key = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+      const data = key ? readClientReport(key) : null;
+      return data ? json(res, 200, { data }) : json(res, 401, { error: "Invalid report access key." });
+    }
+    const projectKeys = /^\/api\/projects\/([a-z0-9-]+)\/report-keys$/i.exec(url.pathname);
+    if (projectKeys && (req.method === "GET" || req.method === "POST")) {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (!current) return unauthorized(res);
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
+      const projectId = projectKeys[1];
+      const keys = reportKeys(current.id, projectId);
+      if (!keys) return json(res, 404, { error: "Project not found." });
+      if (req.method === "GET") return json(res, 200, { data: keys });
+      if (!req.headers["content-type"]?.startsWith("application/json")) return json(res, 415, { error: "Expected JSON." });
+      const body = await readBody(req);
+      if (typeof body?.revoke === "string") {
+        if (!revokeReportKey(current.id, projectId, body.revoke)) return json(res, 404, { error: "Report key not found." });
+        return json(res, 200, { data: { keys: reportKeys(current.id, projectId) } });
+      }
+      const label = typeof body?.label === "string" ? body.label.trim() : "";
+      if (!label || label.length > 80) return json(res, 400, { error: "Enter a client label." });
+      const grant = createReportKey(current.id, projectId, label);
+      if (!grant || "limitReached" in grant) return json(res, 409, { error: "The active report key limit was reached." });
+      return json(res, 201, { data: { ...grant, keys: reportKeys(current.id, projectId) } });
+    }
+    if (url.pathname === "/api/pro/seo-draft") {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (!current) return unauthorized(res);
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
+      if (req.method === "GET") return json(res, 200, { data: { enabled: seoDraftEnabled() } });
+      if (req.method !== "POST") return json(res, 405, { error: "Method not allowed." });
+      if (!seoDraftEnabled()) return json(res, 503, { error: "The workspace model is not configured." });
+      if (!req.headers["content-type"]?.startsWith("application/json")) return json(res, 415, { error: "Expected JSON." });
+      const body = await readBody(req);
+      if (!body || typeof body.auditId !== "string" || typeof body.pageId !== "string" || !["ar", "en"].includes(body.language))
+        return json(res, 400, { error: "Choose a saved audit page and language." });
+      const audit = getAudit(body.auditId);
+      const page = audit?.ownerId === current.id && audit.status === "completed"
+        ? audit.pages.find(page => page.id === body.pageId)
+        : undefined;
+      if (!audit || !page) return json(res, 404, { error: "Saved page not found." });
+      if (!reserveSeoDraft(current.id)) return json(res, 429, { error: "Draft limit reached." });
+      try {
+        return json(res, 200, { data: await seoDraft(audit, page, body.language) });
+      } catch {
+        return json(res, 502, { error: "A grounded draft could not be generated." });
+      }
+    }
+    if (url.pathname.startsWith("/api/pro/google/")) {
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
+      if (await handleGoogleSearch(req, res, url, current?.id, () => readBody(req))) return;
+    }
+    const schedule = /^\/api\/projects\/([a-z0-9-]+)\/monitoring$/i.exec(url.pathname);
+    if (schedule && (req.method === "GET" || req.method === "POST")) {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (!current) return unauthorized(res);
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
+      if (req.method === "GET") {
+        const data = monitoringSettings(current.id, schedule[1]);
+        return data ? json(res, 200, { data }) : json(res, 404, { error: "Project not found." });
+      }
+      if (!req.headers["content-type"]?.startsWith("application/json")) return json(res, 415, { error: "Expected JSON." });
+      const body = await readBody(req);
+      if (!body || ![0, 1, 7, 30].includes(body.days)) return json(res, 400, { error: "Choose a valid schedule." });
+      const data = setMonitoring(current.id, schedule[1], body.days);
+      return data ? json(res, 200, { data }) : json(res, 404, { error: "Project not found or unavailable for monitoring." });
+    }
     if (url.pathname === "/api/admin/overview") {
       res.setHeader("Cache-Control", "private, no-store");
       if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });

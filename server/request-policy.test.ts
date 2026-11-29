@@ -1,5 +1,5 @@
 import { describe, expect, it,vi,afterEach } from "vitest";
-import { isLocalRequest } from "./request-policy";
+import { isLocalRequest } from "./request-policy.ts";
 const request = (host: string, origin?: string) => ({
   headers: new Headers({ host, ...(origin ? { origin } : {}) }),
 });

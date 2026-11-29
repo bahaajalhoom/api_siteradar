@@ -8,7 +8,7 @@ import {
   acquireWorkerLease,
   releaseWorkerLease,
   renewWorkerLease,
-} from "./worker-lease";
+} from "./worker-lease.ts";
 describe("single active audit worker", () => {
   it("rejects another live owner and recovers an expired lease", () => {
     expect(acquireWorkerLease()).toBe(true);

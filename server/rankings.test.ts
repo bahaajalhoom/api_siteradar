@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ getSecret: vi.fn() }));
 vi.mock("./secrets.ts", () => ({ getSecret: mocks.getSecret }));
-import { checkRankings } from "./rankings";
+import { checkRankings } from "./rankings.ts";
 const exampleAudit = {config:{url:'https://formandfield.example/',country:'United States',language:'English',device:'Mobile',maxPages:1,authorized:true,keywords:['desk accessories']}};
 beforeEach(() => {
   vi.resetAllMocks();

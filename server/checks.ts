@@ -1,5 +1,7 @@
+import { checkArabicHtml } from "./arabic-checks.ts";
 import { load } from "cheerio";
-import type { AuditPage, Finding, PositiveSignal, Category, Severity } from "../lib/types";
+import { createHash } from "node:crypto";
+import type { AuditPage, Finding, PositiveSignal, Category, Severity } from "../lib/types.ts";
 export function analyzeHtml(html: string, url: string, status: number) {
   const $ = load(html);
   const findings: Finding[] = [];
@@ -196,6 +198,11 @@ export function analyzeHtml(html: string, url: string, status: number) {
     .get();
   $("script,style,noscript").remove();
   const text = $("body").text().replace(/\s+/g, " ").trim();
+  if (status >= 200 && status < 300) checkArabicHtml($, title, text, url, canonical, add);
+  const main = $("main, [role=main]").first().clone();
+  main.find("nav, footer, aside, [hidden]").remove();
+  const mainText = main.text().normalize("NFC").replace(/\s+/g, " ").trim();
+  const contentFingerprint = mainText.length >= 200 ? createHash("sha256").update(mainText).digest("hex") : null;
   const page: AuditPage = {
     url,
     status,
@@ -208,7 +215,7 @@ export function analyzeHtml(html: string, url: string, status: number) {
     indexable: status >= 200 && status < 300 && !/\bnoindex\b/i.test(robots),
     schema,
   };
-  return { page, findings, positives, links, content: ($('main').text().replace(/\s+/g, ' ').trim() || text).slice(0, 2400) };
+  return { page, findings, positives, links, contentFingerprint, content: ($('main').text().replace(/\s+/g, ' ').trim() || text).slice(0, 2400) };
 }
 export function scoreCategory(
   findings: Finding[],

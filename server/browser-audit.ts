@@ -5,7 +5,7 @@ import lighthouse from "lighthouse";
 import desktopConfig from "lighthouse/core/config/lr-desktop-config.js";
 import AxeBuilder from "@axe-core/playwright";
 import { startBrowserProxy } from "./browser-proxy.ts";
-import type { AuditConfig, Finding, PerformanceReport } from "../lib/types";
+import type { AuditConfig, Finding, PerformanceReport } from "../lib/types.ts";
 export async function startAuditBrowser(config: AuditConfig) {
   const proxy = await startBrowserProxy();
   let chrome: LaunchedChrome | undefined,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { hashPassword, verifyPassword } from "./passwords";
+import { hashPassword, verifyPassword } from "./passwords.ts";
 describe("account passwords", () => {
   it("uses unique salts, verifies correct passwords, and rejects wrong passwords", async () => {
     const one = await hashPassword("siteradar-test-password");

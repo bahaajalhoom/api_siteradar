@@ -34,12 +34,12 @@ export function saveSecret(ownerId: string, provider: string, value: string) {
     "INSERT INTO secrets VALUES(?,?,?) ON CONFLICT(owner_id,provider) DO UPDATE SET encrypted=excluded.encrypted",
   ).run(ownerId, provider, packed);
 }
-export function getSecret(ownerId: string, provider: string) {
+export function getSecret(ownerId: string, provider: string, includeShared = true) {
   const row = db
     .prepare("SELECT encrypted FROM secrets WHERE owner_id=? AND provider=?")
     .get(ownerId, provider);
   if (!row)
-    return provider === "serpapi" ? (process.env.SERPAPI_API_KEY ?? "") : "";
+    return includeShared && provider === "serpapi" ? (process.env.SERPAPI_API_KEY ?? "") : "";
   const packed = Buffer.from(String(row.encrypted), "base64");
   const decipher = createDecipheriv(
     "aes-256-gcm",

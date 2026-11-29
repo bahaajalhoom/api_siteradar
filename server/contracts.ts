@@ -9,6 +9,7 @@ export const auditInput = z.object({
     "United Arab Emirates",
     "Germany",
   ]),
+  city: z.string().trim().min(1).max(100).optional(),
   language: z.enum(["English", "Arabic", "Hebrew", "German"]),
   device: z.enum(["Mobile", "Desktop"]),
   maxPages: z.number().int().min(0).max(10000),

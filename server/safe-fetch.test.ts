@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), get: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ default: { get: mocks.get } }));
-import { safeFetch } from "./safe-fetch";
+import { safeFetch } from "./safe-fetch.ts";
 function response(status: number, location?: string) {
   mocks.get.mockImplementationOnce((_url, options, callback) => {
     const req = new EventEmitter() as EventEmitter & {

@@ -13,10 +13,20 @@ const projectScan = `
   )
 `;
 
-export function enqueueScan(ownerId: string, config: Audit['config']) {
+export function enqueueScan(ownerId: string, config: Audit['config'], schedule?: {
+  projectId: string; dueAt: number; nextAt: number;
+}) {
   const { origin, hostname } = new URL(config.url);
   db.exec('BEGIN IMMEDIATE');
   try {
+    if (schedule) {
+      const changed = db.prepare("UPDATE project_monitoring SET next_at=? WHERE owner_id=? AND project_id=? AND next_at=?")
+        .run(schedule.nextAt, ownerId, schedule.projectId, schedule.dueAt);
+      if (!changed.changes) {
+        db.exec('ROLLBACK');
+        return { status: 409, error: 'Schedule changed.' };
+      }
+    }
     const project = db.prepare('SELECT id FROM projects WHERE owner_id = ? AND origin = ?').get(ownerId, origin);
     const projectId = typeof project?.id === 'string' ? project.id : null;
     const args = [ownerId, projectId, origin, origin, origin, origin] as const;
@@ -39,6 +49,7 @@ export function enqueueScan(ownerId: string, config: Audit['config']) {
       name: hostname,
       url: config.url,
       config,
+      ...(schedule ? { scheduled: true } : {}),
       status: 'queued',
       createdAt,
       score: null,

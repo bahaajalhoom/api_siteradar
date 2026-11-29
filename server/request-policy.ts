@@ -1,7 +1,6 @@
-import type { NextRequest } from "next/server";
-import {configuredSiteUrl} from '../lib/site';
+import {configuredSiteUrl} from '../lib/site.ts';
 export function isLocalRequest(
-  req: Pick<NextRequest, "headers">,
+  req: { headers: Pick<Headers, "get"> },
   write = false,
 ) {
   const host = req.headers.get("host");

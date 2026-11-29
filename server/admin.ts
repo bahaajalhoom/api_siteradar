@@ -42,7 +42,7 @@ export function adminOverview(query: URLSearchParams) {
     const audit = getAudit(auditId);
     if (!audit) return null;
     const project = audit.projectId ? projectById(audit.projectId) : null;
-    return { view: 'audit', owner, project: project?.ownerId === ownerId ? project : null, audit };
+    return { view: 'audit' as const, owner, project: project?.ownerId === ownerId ? project : null, audit };
   }
 
   const rawPage = Number(query.get('page') ?? 1);
@@ -64,7 +64,7 @@ export function adminOverview(query: URLSearchParams) {
       FROM audits WHERE owner_id = ? ${projectId ? "AND json_extract(body, '$.projectId') = ?" : ''}
       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
     `).all(ownerId, ...(projectId ? [projectId] : []), pageSize + 1, offset);
-    return { view: 'scans', owner, project, ...pagination(rows, page) };
+    return { view: 'scans' as const, owner, project, ...pagination(rows, page) };
   }
 
   const userId = query.get('user');
@@ -78,7 +78,7 @@ export function adminOverview(query: URLSearchParams) {
       FROM projects p WHERE p.owner_id = ?
       ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?
     `).all(userId, pageSize + 1, offset);
-    return { view: 'projects', owner, ...pagination(rows, page) };
+    return { view: 'projects' as const, owner, ...pagination(rows, page) };
   }
 
   const rows = db.prepare(`
@@ -95,5 +95,5 @@ export function adminOverview(query: URLSearchParams) {
     (SELECT COUNT(DISTINCT user_id) FROM sessions WHERE expires_at > ?) AS signedIn,
     (SELECT COUNT(*) FROM projects) AS projects,
     (SELECT COUNT(*) FROM audits) AS scans`).get(Date.now());
-  return { view: 'users', totals, ...pagination(rows, page) };
+  return { view: 'users' as const, totals, ...pagination(rows, page) };
 }

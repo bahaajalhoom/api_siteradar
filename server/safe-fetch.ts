@@ -36,17 +36,20 @@ export type SafeResponse = {
   status: number;
   headers: IncomingHttpHeaders;
   body: string;
+  redirectChain?: string[];
 };
 export async function safeFetch(
   raw: string,
   origin: string,
   redirects = 0,
+  canCrawl?: (url: string) => boolean,
 ): Promise<SafeResponse> {
   const url = validateTarget(raw);
   if (url.origin !== origin)
     throw new Error(
       "Redirect or request outside the authorized origin was blocked.",
     );
+  if (canCrawl && !canCrawl(url.href)) throw new Error("URL is disallowed by the site’s crawl policy.");
   const addresses = await lookup(url.hostname.replace(/^\[|\]$/g, ""), {
     all: true,
   });
@@ -124,11 +127,13 @@ export async function safeFetch(
     response.headers.location
   ) {
     if (redirects >= 4) throw new Error("Too many redirects.");
-    return safeFetch(
+    const final = await safeFetch(
       new URL(response.headers.location, url).href,
       origin,
       redirects + 1,
+      canCrawl,
     );
+    return { ...final, redirectChain: [url.href, ...(final.redirectChain ?? [])] };
   }
   return response;
 }

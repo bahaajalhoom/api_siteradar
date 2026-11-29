@@ -83,10 +83,8 @@ the workspace. Find the intended account's ID in the existing SQLite
 
 The admin workspace reads account names and emails, project and scan counts,
 and saved report statistics. It uses the same session as the main workspace.
-The API allows accounts whose stored email has the exact domain `siteradar.site`,
-as well as the configured administrator IDs. The domain check ignores letter case
-and excludes subdomains and lookalike suffixes. The current signup flow does not
-verify email ownership, so public signup with this domain also grants admin access.
+The API grants access only to approved account IDs. The email domain alone
+does not establish email ownership.
 The endpoint only reads administration data.
 
 The directory includes registration dates, valid session counts and recorded successful logins. Login history starts with this update. A valid session does not prove the user is currently online.

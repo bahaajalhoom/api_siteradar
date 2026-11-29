@@ -16,9 +16,7 @@ const pageSize = 30;
 const adminIds = new Set((process.env.ADMIN_USER_IDS ?? "896602f3-c18d-46f0-b90a-c800b2dc988f").split(',').map(id => id.trim()).filter(Boolean));
 
 export function isAdmin(userId: string) {
-  if (adminIds.has(userId)) return true;
-  const user = db.prepare('SELECT email FROM users WHERE id = ?').get(userId);
-  return typeof user?.email === 'string' && /^[^\s@]+@siteradar\.site$/i.test(user.email.trim());
+  return adminIds.has(userId);
 }
 
 function pagination<T>(rows: T[], page: number) {

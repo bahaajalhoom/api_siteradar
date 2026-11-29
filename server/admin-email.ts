@@ -15,8 +15,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS admin_email_sessions (
   verified_until INTEGER NOT NULL DEFAULT 0
 )`);
 
-export function isCompanyEmail(email: string) {
-  return /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@siteradar\.site$/i.test(email) && email.length <= 254;
+export function isAdminMailbox(email: string) {
+  return email.trim().toLowerCase() === "ahmad.ceo@siteradar.site";
 }
 
 function smtpSettings() {
@@ -28,7 +28,7 @@ function smtpSettings() {
 }
 
 export function canVerifyAdminEmail(email: string) {
-  return isCompanyEmail(email) && smtpSettings() !== null;
+  return isAdminMailbox(email) && smtpSettings() !== null;
 }
 
 export function hasVerifiedAdminEmail(sessionHash: string, userId: string, email: string) {
@@ -40,7 +40,7 @@ export function hasVerifiedAdminEmail(sessionHash: string, userId: string, email
 
 export async function sendAdminEmailCode(sessionHash: string, userId: string, email: string) {
   const settings = smtpSettings();
-  if (!settings || !isCompanyEmail(email)) return "unavailable";
+  if (!settings || !isAdminMailbox(email)) return "unavailable";
   const now = Date.now();
   const code = randomBytes(16).toString("hex");
   db.prepare("DELETE FROM admin_email_sessions WHERE sent_at < ? AND verified_until <= ?")

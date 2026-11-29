@@ -9,7 +9,7 @@ import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
 import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
-import { canVerifyAdminEmail, hasVerifiedAdminEmail, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
+import { canVerifyAdminEmail, hasVerifiedAdminEmail, isAdminMailbox, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
 import { handleGoogleSearch } from "./google-search.ts";
@@ -202,8 +202,13 @@ const server = createServer(async (req, res) => {
         return json(res, 403, { error: "Admin access required." });
       }
       const token = sessionToken(req);
+      if (!isAdminMailbox(current.email)) return json(res, 403, { error: "Admin access required." });
       if (!isAdmin(current.id) && (!token || !hasVerifiedAdminEmail(tokenHash(token), current.id, current.email))) {
-        return json(res, 403, { error: "Admin access required.", emailVerification: canVerifyAdminEmail(current.email) });
+        const emailVerification = canVerifyAdminEmail(current.email);
+        return json(res, 403, {
+          error: emailVerification ? "Admin access required." : "Admin email verification is unavailable.",
+          emailVerification,
+        });
       }
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });

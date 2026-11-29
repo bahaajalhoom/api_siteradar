@@ -16,7 +16,9 @@ describe("admin mailbox proof", () => {
     const { db } = await import("./db.ts");
     try {
       const { canVerifyAdminEmail, hasVerifiedAdminEmail, sendAdminEmailCode, verifyAdminEmailCode } = await import("./admin-email.ts");
-      const email = "owner@siteradar.site";
+      const email = "ahmad.ceo@siteradar.site";
+      expect(canVerifyAdminEmail("owner@siteradar.site")).toBe(false);
+      expect(canVerifyAdminEmail("AHMAD.CEO@SITERADAR.SITE")).toBe(true);
       expect(canVerifyAdminEmail("owner@siteradar.site.example.test")).toBe(false);
       expect(canVerifyAdminEmail("owner@example.test@siteradar.site")).toBe(false);
       expect(hasVerifiedAdminEmail("current-session", "owner", email)).toBe(false);

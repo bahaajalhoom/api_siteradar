@@ -3,6 +3,7 @@ import { claimAudit, getAudit, saveAudit, db } from "./db.ts";
 import { safeFetch, validateTarget } from "./safe-fetch.ts";
 import { analyzeHtml, scoreCategory } from "./checks.ts";
 import { collectCrawlInsights, collectSitemapPages } from "./crawl-insights.ts";
+import { collectCrawlStructure } from "./crawl-structure.ts";
 import { analyzeDiscovery, sitemapDeclarations } from "./discovery-checks.ts";
 import { contentQuality, missingFileGuidance } from "./content-quality.ts";
 import { semanticReview } from "./semantic-review.ts";
@@ -162,6 +163,7 @@ async function run(a: Audit) {
     const sitemap = limit > 1 ? await collectSitemapPages(roots, origin, limit, readSitemap) : new Set<string>();
     const sitemapQueue = sitemap.values();
     const crawlInsights = collectCrawlInsights(start.href, sitemap);
+    const crawlStructure = collectCrawlStructure(start.href);
     while (
       a.pages.length < limit && Date.now() < deadline
     ) {
@@ -184,6 +186,7 @@ async function run(a: Audit) {
       try {
         const response = await safeFetch(target, origin, 0, canCrawl);
         crawlInsights.recordResponse(target, response);
+        crawlStructure.recordResponse(target, response);
         if (!String(response.headers["content-type"]).includes("text/html")) {
           event(a, "Skipped a non-HTML response.");
           continue;
@@ -221,7 +224,7 @@ async function run(a: Audit) {
             );
           }
         }
-        const result = analyzeHtml(html, response.url, response.status);
+        const result = analyzeHtml(html, response.url, response.status, response.headers["x-robots-tag"]);
         if(snippets.length<3)snippets.push({url:response.url,text:`Title: ${result.page.title}\nDescription: ${result.page.description}\nContent: ${result.content}`});
         result.page.rendered = renderedPage;
         result.page.linkCounts = crawlInsights.recordPage({
@@ -230,6 +233,7 @@ async function run(a: Audit) {
         });
         analyzedUrls.add(response.url);
         seen.add(response.url);
+        crawlStructure.recordPage(result.page, result.links, result.pagination);
         a.pages.push(result.page);
         a.findings.push(...result.findings);
         a.positives = [...(a.positives ?? []), ...result.positives];
@@ -356,7 +360,14 @@ async function run(a: Audit) {
     a.findings.push(...semantic.findings);
     event(a, semantic.review.status==='completed' ? 'AI editorial review ready; suggestions require human review.' : `AI editorial review ${semantic.review.status}; technical measurements preserved.`);
     if(isCancelled(a.id)) { a.status='cancelled'; return; }
-    a.findings.push(...crawlInsights.findings());
+    const structure = crawlStructure.finish();
+    if (a.crawlCoverage) a.crawlCoverage.linkGraphLimited = structure.limited;
+    for (const page of a.pages) {
+      const { inbound, depth } = structure.linksFor(page.url);
+      if (page.linkCounts) page.linkCounts.inbound = inbound;
+      page.crawlDepth = depth;
+    }
+    a.findings.push(...crawlInsights.findings(), ...structure.findings);
     const grouped = new Map<string, (typeof a.findings)[number]>();
     for (const finding of a.findings) {
       const existing = grouped.get(finding.rule);

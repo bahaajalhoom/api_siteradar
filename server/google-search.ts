@@ -465,10 +465,17 @@ function compareRows(current: SearchRow[], previous: SearchRow[]) {
   return [...rows.values()];
 }
 
-async function searchReport(token: string, propertyId: string, days: number) {
+function searchBreakdown(query: URLSearchParams) {
+  const values = query.getAll("breakdown");
+  if (!values.length) return;
+  if (values.length === 1 && (values[0] === "device" || values[0] === "country")) return values[0];
+  throw new RequestError(400, "Choose a device or country breakdown.");
+}
+
+async function searchReport(token: string, propertyId: string, days: number, breakdown?: "device" | "country") {
   const periods = searchPeriods(days);
   const endpoint = sitesUrl + "/" + encodeURIComponent(propertyId) + "/searchAnalytics/query";
-  const read = async (range: DateRange, dimension?: "page" | "query") => {
+  const read = async (range: DateRange, dimension?: "page" | "query" | "device" | "country") => {
     const response = await apiRequest<SearchData>(endpoint, token, {
       ...range, type: "web", dataState: "final",
       ...(dimension ? { dimensions: [dimension], rowLimit: topRows } : { rowLimit: 1 }),
@@ -476,6 +483,10 @@ async function searchReport(token: string, propertyId: string, days: number) {
     return response.rows ?? [];
   };
   const { current, previous } = periods;
+  if (breakdown) {
+    const [now, before] = await Promise.all([read(current, breakdown), read(previous, breakdown)]);
+    return { propertyId, periods, topRows, breakdown, rows: compareRows(now, before) };
+  }
   const [now, before, pages, oldPages, queries, oldQueries] = await Promise.all([
     read(current), read(previous), read(current, "page"), read(previous, "page"),
     read(current, "query"), read(previous, "query"),
@@ -629,6 +640,7 @@ export async function handleGoogleSearch(
 
       const property = propertyFor(grant, service);
       const days = operation === "report" ? googleDays(url.searchParams) : 28;
+      const breakdown = service === "search" && operation === "report" ? searchBreakdown(url.searchParams) : undefined;
       if (operation === "report" && !property) throw new RequestError(400, "Select a Google property first.");
       let data: unknown;
       if (operation === "property") {
@@ -650,7 +662,7 @@ export async function handleGoogleSearch(
         if (operation === "properties") {
           data = service === "search" ? { properties: await searchProperties(token) } : await analyticsProperties(token);
         } else if (property) {
-          data = service === "search" ? await searchReport(token, property, days) : await analyticsReport(token, property, days);
+          data = service === "search" ? await searchReport(token, property, days, breakdown) : await analyticsReport(token, property, days);
           if (propertyFor(currentGrant(ownerId, grant.id), service) !== property) {
             throw new RequestError(409, "The selected property changed. Reload and try again.", "connection_changed");
           }

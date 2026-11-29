@@ -5,7 +5,7 @@ export function renderedIndexingChanges(url: string, html: string, renderedHtml:
   const raw = load(html);
   const rendered = load(renderedHtml);
   const snapshots = [raw, rendered].map($ => {
-    const robots = $('head meta[name="robots" i], head meta[name="googlebot" i]').toArray()
+    const robots = $('meta[name="robots" i], meta[name="googlebot" i]').toArray()
       .flatMap(meta => ($(meta).attr("content") ?? "").toLowerCase().split(",").map(token => token.trim()));
     const canonical = $('head link[rel~="canonical" i]').first().attr("href")?.trim();
     let resolvedCanonical = canonical ?? "";

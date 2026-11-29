@@ -221,6 +221,16 @@ test("persists only accessible Search Console properties and compares finalized 
     assert.equal(report.result.data.totals.previous.ctr, 0.1);
     assert.equal(report.result.data.pages.find(row => row.key === "page-current").previous, null);
     assert.equal(report.result.data.queries.find(row => row.key === "query-previous").current, null);
+    assert.equal((await route("search/report?breakdown=city", { owner })).status, 400);
+    for (const dimension of ["device", "country"]) {
+      const breakdown = await route("search/report?days=7&breakdown=" + dimension, { owner });
+      assert.equal(breakdown.status, 200);
+      assert.equal(breakdown.result.data.breakdown, dimension);
+      const row = breakdown.result.data.rows.find(row => row.key === dimension + "-shared");
+      assert.equal(row.current.clicks, 6);
+      assert.equal(row.previous.clicks, 2);
+    }
+
   } finally {
     Date.now = originalNow;
   }

@@ -37,7 +37,8 @@ export type AuditPage = {
   description: string;
   h1: string[];
   canonical: string;
-  linkCounts?: { internal: number; external: number };
+  linkCounts?: { internal: number; external: number; inbound?: number };
+  crawlDepth?: number | null;
   words: number;
   issues: number;
   indexable: boolean;
@@ -131,7 +132,7 @@ export type Audit = {
   rankings?: RankRecord[];
   rankingStatus?: "ready" | "not_connected" | "failed";
   browserRendered?: boolean;
-  crawlCoverage?: { attempted: number; rendered: number; renderFailures: number; end: "exhausted" | "page_limit" | "time_limit" };
+  crawlCoverage?: { attempted: number; rendered: number; renderFailures: number; linkGraphLimited?: boolean; end: "exhausted" | "page_limit" | "time_limit" };
 };
 export const categories: Category[] = [
   "SEO",

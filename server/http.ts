@@ -9,6 +9,7 @@ import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
 import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
+import { canVerifyAdminEmail, hasVerifiedAdminEmail, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
 import { handleGoogleSearch } from "./google-search.ts";
@@ -34,9 +35,13 @@ function addCors(req: IncomingMessage, res: ServerResponse) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
 }
 function cookie(req: IncomingMessage, name: string) { return req.headers.cookie?.split(";").map(x => x.trim()).find(x => x.startsWith(`${name}=`))?.slice(name.length + 1); }
-function currentUser(req: IncomingMessage) {
+function sessionToken(req: IncomingMessage) {
   const bearer = req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : undefined;
-  const token = bearer || cookie(req, sessionCookie); if (!token) return null;
+  return bearer || cookie(req, sessionCookie);
+}
+function currentUser(req: IncomingMessage) {
+  const token = sessionToken(req);
+  if (!token) return null;
   const row = db.prepare("SELECT users.id,users.email,users.name FROM sessions JOIN users ON sessions.user_id=users.id WHERE token_hash=? AND expires_at>?").get(tokenHash(token), Date.now()) as Record<string, unknown> | undefined;
   return row ? { id: String(row.id), email: String(row.email), name: String(row.name) } : null;
 }
@@ -159,12 +164,36 @@ const server = createServer(async (req, res) => {
       const data = setMonitoring(current.id, schedule[1], body.days);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Project not found or unavailable for monitoring." });
     }
+    if (url.pathname === "/api/admin/email-verification") {
+      res.setHeader("Cache-Control", "private, no-store");
+      const token = sessionToken(req);
+      if (!current || !token) return unauthorized(res);
+      if (req.method !== "POST") return json(res, 405, { error: "Method not allowed." });
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
+      if (!req.headers["content-type"]?.startsWith("application/json")) return json(res, 415, { error: "Expected JSON." });
+      const body = await readBody(req);
+      const sessionHash = tokenHash(token);
+      if (body?.action === "verify") {
+        return verifyAdminEmailCode(sessionHash, current.id, current.email, body.code)
+          ? json(res, 200, { ok: true })
+          : json(res, 400, { error: "The verification code is invalid or expired." });
+      }
+      if (body?.action !== "send") return json(res, 400, { error: "Invalid verification request." });
+      const result = await sendAdminEmailCode(sessionHash, current.id, current.email);
+      if (result === "sent") return json(res, 200, { ok: true });
+      if (result === "rate-limited") return json(res, 429, { error: "Wait before requesting another code." });
+      return json(res, 503, { error: "Admin email verification is unavailable." });
+    }
     if (url.pathname === "/api/admin/overview") {
       res.setHeader("Cache-Control", "private, no-store");
       if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
       if (!current) return unauthorized(res);
-      if (!isAdmin(current.id) || (req.headers.origin && !allowedOrigins.has(req.headers.origin))) {
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
         return json(res, 403, { error: "Admin access required." });
+      }
+      const token = sessionToken(req);
+      if (!isAdmin(current.id) && (!token || !hasVerifiedAdminEmail(tokenHash(token), current.id, current.email))) {
+        return json(res, 403, { error: "Admin access required.", emailVerification: canVerifyAdminEmail(current.email) });
       }
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });

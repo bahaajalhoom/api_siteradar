@@ -1,5 +1,5 @@
 export type Category =
-  "SEO" | "GEO readiness" | "Performance" | "Accessibility" | "Technical";
+  "SEO" | "GEO readiness" | "AEO" | "AIO" | "Performance" | "Accessibility" | "Technical";
 export type Severity = "Critical" | "High" | "Medium" | "Low";
 export type Finding = {
   id: string;

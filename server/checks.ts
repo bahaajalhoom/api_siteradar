@@ -199,6 +199,37 @@ export function analyzeHtml(html: string, url: string, status: number, robotsHea
   if (status >= 200 && status < 300) {
     checkSearchMarkup($, url, add);
     checkSchemaConflicts(schemaNodes, add);
+    const mainContent = $("main, [role=main], article").first().clone();
+    mainContent.find("nav, aside, footer, script, style, [hidden], [aria-hidden=true]").remove();
+    const clean = (value: string) => value.replace(/\s+/g, " ").trim();
+    const questions = mainContent.find("h2, h3, h4").filter((_, tag) =>
+      /[?؟]$/.test(clean($(tag).text())));
+    const unanswered = questions.filter((_, tag) => {
+      const next = $(tag).next();
+      return next.is("h1,h2,h3,h4,h5,h6") || !clean(next.text()) && !next.find("img,video,audio,iframe").length;
+    }).slice(0, 5);
+    if (unanswered.length) {
+      add("AEO-ANSWER-001", "Question headings may be missing an immediate answer", "AEO", "Low",
+        unanswered.map((_, tag) => clean($(tag).text())).get().join("\n"),
+        "Put a concise, factual answer directly below each listed question, followed by detail if needed.", "Needs review");
+    } else if (questions.length) {
+      addPositive("AEO-ANSWER-001", "Question headings are followed by content", "AEO", `${questions.length} question headings followed by content; answer accuracy was not evaluated.`);
+    }
+    const quotes = mainContent.find("blockquote").filter((_, tag) => Boolean(clean($(tag).text())));
+    const unattributed = quotes.filter((_, tag) => {
+      const quote = $(tag);
+      const caption = quote.closest("figure").children("figcaption");
+      return !clean(quote.attr("cite") ?? "") &&
+        !clean(quote.find("cite").add(caption).add(quote.next("cite")).text()) &&
+        !caption.find("a[href]").length;
+    }).slice(0, 5);
+    if (unattributed.length) {
+      add("AIO-CITATION-001", "Quotations may be missing attribution", "AIO", "Low",
+        unattributed.map((_, tag) => clean($(tag).text()).slice(0, 180)).get().join("\n"),
+        "Verify each quotation and add a visible source name and an original-source link when available. Do not invent sources.", "Needs review");
+    } else if (quotes.length) {
+      addPositive("AIO-CITATION-001", "Quotation attribution markers detected", "AIO", `${quotes.length} quotations with attribution markers; sources were not verified.`);
+    }
   }
   if (!schema.length)
     add(

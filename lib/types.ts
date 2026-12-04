@@ -62,7 +62,9 @@ export type AuditConfig = {
   authorized: boolean;
 };
 export type User = { id: string; name: string; email: string };
+export type AnswerObservation = { state: "not_returned" | "sources_unavailable" } | { state: "observed"; links: string[] };
 export type RankRecord = {
+  answers?: { answerBox: AnswerObservation; aiOverview: AnswerObservation };
   phrase: string;
   relatedSearches?: string[];
   relatedQuestions?: string[];

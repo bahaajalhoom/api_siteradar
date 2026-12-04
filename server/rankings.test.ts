@@ -8,6 +8,35 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 describe("contextual keyword positions", () => {
+  it("keeps cited sources separate from organic ranking in the scan record", async () => {
+    mocks.getSecret.mockReturnValue("unit-test-key");
+    const source = "https://formandfield.example/guides/desk";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      organic_results: [{ position: 1, link: "https://other.example/" }],
+      answer_box: { link: "https://other.example/answer" },
+      ai_overview: { references: [{ link: source }] },
+      search_parameters: { location_used: "New York", google_domain: "google.com" },
+    })));
+    const [record] = (await checkRankings("owner", exampleAudit.config))!;
+    expect(record.position).toBeNull();
+    expect(record.context?.locationUsed).toBe("New York");
+    expect(record.answers).toEqual({
+      answerBox: { state: "observed", links: [] },
+      aiOverview: { state: "observed", links: [source] },
+    });
+  });
+
+  it("persists inline citations even when the response has no organic results", async () => {
+    mocks.getSecret.mockReturnValue("unit-test-key");
+    const source = "https://formandfield.example/guide";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      ai_overview: { references: [{ link: source }] },
+    })));
+    const [record] = (await checkRankings("owner", exampleAudit.config))!;
+    expect(record.error).toMatch(/no parseable organic results/i);
+    expect(record.answers?.aiOverview).toEqual({ state: "observed", links: [source] });
+  });
+
   it('records the absolute position from a later page and preserves actual depth', async () => {
     mocks.getSecret.mockReturnValue('unit-test-key');
     const page = (next?: number, match = false) => new Response(JSON.stringify({

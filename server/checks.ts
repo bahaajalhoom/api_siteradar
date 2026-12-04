@@ -199,27 +199,67 @@ export function analyzeHtml(html: string, url: string, status: number, robotsHea
   if (status >= 200 && status < 300) {
     checkSearchMarkup($, url, add);
     checkSchemaConflicts(schemaNodes, add);
-    const mainContent = $("main, [role=main], article").first().clone();
-    mainContent.find("nav, aside, footer, script, style, [hidden], [aria-hidden=true]").remove();
+    const snippetOptOut = /^(?:nosnippet|max-snippet\s*:\s*0)$/i;
+    const snippetEvidence = $('meta[name="robots" i], meta[name="googlebot" i]').toArray()
+      .flatMap(tag => ($(tag).attr("content") ?? "").split(",").map(part => part.trim())
+        .filter(part => snippetOptOut.test(part)).map(part => `meta ${$(tag).attr("name")}: ${part}`));
+    for (const field of headerFields) {
+      let agent = "*";
+      for (const part of field.split(",")) {
+        let directive = part.trim();
+        const scope = /^([a-z0-9_*-]+):\s*(.*)$/i.exec(directive);
+        if (scope && !/^(?:max-snippet|max-video-preview|max-image-preview|unavailable_after)$/i.test(scope[1])) {
+          agent = scope[1].toLowerCase();
+          directive = scope[2].trim();
+        }
+        if ((agent === "*" || agent === "googlebot") && snippetOptOut.test(directive)) {
+          snippetEvidence.push(`X-Robots-Tag (${agent}): ${directive}`);
+        }
+      }
+    }
+    if (snippetEvidence.length) {
+      add("AIO-GOOGLE-SNIPPET-001", "Google snippets are disabled for this page", "AIO", "Medium",
+        [...new Set(snippetEvidence)].join("\n"),
+        "If this page is intended to appear with snippets, review these directives in the HTML and response headers. Preserve intentional opt-outs. After a change, use Search Console to verify indexing and snippet eligibility; this does not guarantee AI Overview placement.",
+        "Needs review");
+    }
+    const excludedContent = "nav, aside, footer, script, style, template, [hidden], [aria-hidden=true i], [inert]";
+    const landmarks = "main, [role=main], article";
+    const mainContent = $(landmarks).filter((_, tag) =>
+      !$(tag).closest(excludedContent).length && !$(tag).parents(landmarks).length).clone();
+    mainContent.find(excludedContent).remove();
     const clean = (value: string) => value.replace(/\s+/g, " ").trim();
-    const questions = mainContent.find("h2, h3, h4").filter((_, tag) =>
+    const questions = mainContent.find("h2, h3, h4, details > summary:first-child").filter((_, tag) =>
       /[?؟]$/.test(clean($(tag).text())));
+    const answerBlocks = "p,li,dd,td,pre";
     const unanswered = questions.filter((_, tag) => {
-      const next = $(tag).next();
-      return next.is("h1,h2,h3,h4,h5,h6") || !clean(next.text()) && !next.find("img,video,audio,iframe").length;
+      for (const sibling of $(tag).nextAll().slice(0, 6).toArray()) {
+        const block = $(sibling);
+        if (block.is("h1,h2,h3,h4,h5,h6") || block.find("h1,h2,h3,h4,h5,h6").length) break;
+        const candidates = block.is(answerBlocks) ? block : block.find(answerBlocks);
+        if (candidates.toArray().some(node => {
+          const text = $(node).clone();
+          text.find("a,button,[role=button]").remove();
+          return /\p{L}/u.test(clean(text.text()));
+        })) return false;
+      }
+      return true;
     }).slice(0, 5);
     if (unanswered.length) {
-      add("AEO-ANSWER-001", "Question headings may be missing an immediate answer", "AEO", "Low",
+      add("AEO-ANSWER-001", "Questions may be missing nearby answer text", "AEO", "Low",
         unanswered.map((_, tag) => clean($(tag).text())).get().join("\n"),
         "Put a concise, factual answer directly below each listed question, followed by detail if needed.", "Needs review");
     } else if (questions.length) {
-      addPositive("AEO-ANSWER-001", "Question headings are followed by content", "AEO", `${questions.length} question headings followed by content; answer accuracy was not evaluated.`);
+      addPositive("AEO-ANSWER-001", "Questions have nearby answer-shaped text", "AEO", `${questions.length} questions followed by text blocks; relevance and accuracy were not verified.`);
     }
     const quotes = mainContent.find("blockquote").filter((_, tag) => Boolean(clean($(tag).text())));
     const unattributed = quotes.filter((_, tag) => {
       const quote = $(tag);
       const caption = quote.closest("figure").children("figcaption");
-      return !clean(quote.attr("cite") ?? "") &&
+      const source = clean(quote.attr("cite") ?? "");
+      const sourceUrl = source && URL.canParse(source, url) ? new URL(source, url) : null;
+      const hasSource = sourceUrl && /^https?:$/.test(sourceUrl.protocol) && !sourceUrl.username && !sourceUrl.password;
+      return !hasSource &&
         !clean(quote.find("cite").add(caption).add(quote.next("cite")).text()) &&
         !caption.find("a[href]").length;
     }).slice(0, 5);

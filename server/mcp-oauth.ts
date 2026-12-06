@@ -29,7 +29,8 @@ interface OAuthContext {
 }
 
 class UnexpectedBody extends Error {
-  constructor(readonly status: number) { super("Invalid request body"); }
+  readonly status: number;
+  constructor(status: number) { super("Invalid request body"); this.status = status; }
 }
 async function boundedBody(body: IncomingMessage, max: number) {
   if (Number(body.headers["content-length"]) > max) { body.resume(); throw new UnexpectedBody(413); }

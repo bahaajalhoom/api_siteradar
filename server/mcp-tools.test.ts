@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createMcpTools } from "./mcp-tools.ts";
+import type { AuditV2Report } from "../lib/audit-v2.ts";
 import type { Audit, Project } from "../lib/types.ts";
 
 const issuer="https://mcp.siteradar.site";
@@ -9,6 +10,12 @@ const config: Audit["config"]={url:"https://example.com/",country:"United States
 const project: Project={id:"a-project",name:"Example",origin:"https://example.com",config,createdAt:"2026-12-06T00:00:00Z"};
 const audit: Audit={id:"a-scan",ownerId:"owner1",projectId:project.id,name:"Example",url:"https://example.com/?private=value",status:"queued",
   createdAt:"2026-12-06T00:00:00Z",score:null,scores:[],pages:[],findings:[],events:[],config};
+const query = { engine: "Google AI Overview", provider: "SerpApi", phrase: "audit tools", checkedAt: audit.createdAt, language:"English", device:"Desktop", market:"US", state:"citations_observed", citations:3, siteCitations:1 };
+const audited: Audit={...audit,id:"completed-scan",status:"completed",auditV2:{
+  mode:"visible",overall:{score:90},checks:[],categories:[],
+  visibility:{aiQueries:[query,{...query,state:"data_incomplete",citations:0,siteCitations:0},
+    {...query,engine:"Google AI Mode"}]},
+} as unknown as AuditV2Report};
 const enqueue=vi.fn((_owner:string,_config:Audit["config"])=>({status:201,data:audit}));
 const saveProject=vi.fn((_owner:string,_config:Audit["config"])=>"a-project");
 const handle=createMcpTools({
@@ -17,7 +24,7 @@ const handle=createMcpTools({
   challenge:()=>`Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp"`,
   issuer,listProjects:owner=>owner==="owner1"?[project]:[],findProject:(owner,origin)=>owner==="owner1" && origin===project.origin?project:null,
   saveProject,getProject:(id,owner)=>id===project.id && owner==="owner1"?project:null,
-  getAudit:id=>id===audit.id?audit:id==="other-audit"?{...audit,id,ownerId:"owner2"}:null,
+  getAudit:id=>id===audited.id?audited:id===audit.id?audit:id==="other-audit"?{...audit,id,ownerId:"owner2"}:null,
   listAudits:(owner,projectId)=>owner==="owner1"&&projectId===project.id?[audit]:[],enqueue,
 });
 const server=createServer((req,res)=>void handle(req,res));
@@ -60,6 +67,16 @@ describe("remote MCP transport",()=>{
     expect((await call("create_project",{url:"https://127.0.0.1"})).isError).toBe(true);
     expect(saveProject).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("returns provider observations without treating missing or different engines as negative",async()=>{
+    const measured=payload(await call("get_audit",{audit_id:audited.id},"read")).ai_visibility.engines;
+    expect(measured).toEqual([{
+      engine:"Google AI Overview",source:"audit_search_provider",
+      citations:{state:"cited_in_sample",matched:1,measured:1,without_usable_data:1},
+      brand_mentions:{state:"not_measured"},
+    }]);
+    expect(payload(await call("get_audit",{audit_id:audit.id})).ai_visibility.engines[0].citations.state).toBe("not_measured");
   });
 
   it("requires explicit scan authorization and isolates audit output by owner",async()=>{

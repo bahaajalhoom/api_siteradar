@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { db, getProject, getAudit, listAudits, saveAudit } from "./db.ts";
+import { db, getProject, getAudit, listAudits, saveAudit, saveProject } from "./db.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
@@ -19,6 +19,8 @@ import { handleGoogleSearch } from "./google-search.ts";
 import { monitoringSettings, setMonitoring } from "./monitoring.ts";
 import { enqueueScan } from "./scan-queue.ts";
 import { compareArchiveBacklinkHosts, publicBacklinks } from "./backlink-index.ts";
+import { createMcpOAuth } from "./mcp-oauth.ts";
+import { createMcpTools } from "./mcp-tools.ts";
 
 const port = Number(process.env.PORT || 3000);
 const bindHost = process.env.BIND_HOST || "0.0.0.0";
@@ -67,6 +69,46 @@ async function readBody(req: IncomingMessage) {
 function unauthorized(res: ServerResponse) { return json(res, 401, { error: "Sign in required." }); }
 function issueSession(res: ServerResponse, userId: string) { const token = randomBytes(32).toString("hex"); db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(tokenHash(token), userId, Date.now() + 30 * 86400000); res.setHeader("Set-Cookie", `${sessionCookie}=${token}; HttpOnly; SameSite=None; Secure; Path=/; Max-Age=2592000`); }
 
+// Disabled unless the deployment explicitly configures the public HTTPS origin.
+const mcpIssuerSetting = process.env.SITERADAR_MCP_ISSUER?.trim();
+const mcpIssuer = mcpIssuerSetting ? new URL(mcpIssuerSetting).origin : undefined;
+if (mcpIssuer && (!mcpIssuer.startsWith("https://") || mcpIssuerSetting !== mcpIssuer)) {
+  throw new Error("SITERADAR_MCP_ISSUER must be the public HTTPS origin with no path or trailing slash.");
+}
+const mcpOAuth = mcpIssuer ? createMcpOAuth({
+  db, issuer: mcpIssuer, resource: mcpIssuer + "/mcp",
+  async verifyCredentials(email, password) {
+    const row = db.prepare("SELECT id,password_hash FROM users WHERE email=?").get(email.trim().toLowerCase());
+    // A missing account also executes scrypt to reduce timing-based account enumeration.
+    const candidate = typeof row?.password_hash === "string" ? row.password_hash : "00000000000000000000000000000000:" + "0".repeat(128);
+    const valid = await verifyPassword(password,candidate);
+    return valid && typeof row?.id === "string" ? {id:row.id} : null;
+  },
+}) : null;
+const mcpTools = mcpOAuth && mcpIssuer ? createMcpTools({
+  authenticate: mcpOAuth.authenticate,
+  challenge: mcpOAuth.challenge,
+  issuer: mcpIssuer,
+  listProjects(owner,offset) {
+    return db.prepare("SELECT id FROM projects WHERE owner_id=? ORDER BY created_at DESC,id DESC LIMIT 26 OFFSET ?")
+      .all(owner,offset).flatMap(row=>typeof row.id === "string" ? getProject(row.id,owner) ?? [] : []);
+  },
+  findProject(owner,origin) {
+    const row=db.prepare("SELECT id FROM projects WHERE owner_id=? AND origin=?").get(owner,origin);
+    return typeof row?.id === "string" ? getProject(row.id,owner) : null;
+  },
+  listAudits(owner,projectId,offset) {
+    return db.prepare("SELECT id FROM audits WHERE owner_id=? AND json_extract(body,'$.projectId')=? ORDER BY created_at DESC,id DESC LIMIT 26 OFFSET ?")
+      .all(owner,projectId,offset).flatMap(row=>typeof row.id === "string" ? getAudit(row.id) ?? [] : []);
+  },
+  enqueue(owner,config) {
+    const active=db.prepare("SELECT count(*) AS total FROM audits WHERE owner_id=? AND status IN ('queued','running')").get(owner);
+    if (Number(active?.total ?? 0) >= 3) return {status:429};
+    return enqueueScan(owner,config);
+  },
+  saveProject,getProject,getAudit,
+}) : null;
+
 const worker = spawn(process.execPath, [fileURLToPath(new URL("./worker.ts", import.meta.url))], { stdio: "inherit", env: process.env });
 let shuttingDown = false;
 worker.on("exit", code => { if (!shuttingDown && code) console.error(`Worker exited with ${code}.`); });
@@ -76,6 +118,8 @@ const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
+    if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
+    if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");

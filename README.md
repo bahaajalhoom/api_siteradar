@@ -120,3 +120,18 @@ Overview. Clients open the frontend's `/client-report/` and paste the key.
 Automation may instead read `GET /api/pro/client-report` with the key as the
 Bearer token. The response is limited to recent completed report summaries
 for one project. Keys are returned once and stored as hashes.
+
+## Remote SiteRadar MCP (Codex)
+
+This service exposes a scoped Streamable HTTP MCP endpoint only when explicitly enabled. It opens a SiteRadar login and consent page and does not use a report key, a browser-session token, or a password passed to Codex.
+
+1. Before any rollout, verify Taqat's mounted persistent `DATA_DIR` and test a private backup containing the SQLite database and its matching encryption key. See **Production persistence details** above.
+2. Set `SITERADAR_MCP_ISSUER` to the exact public HTTPS origin of the API (no trailing slash) on the verified deployment. The MCP endpoint is that origin plus `/mcp`. Use a branded subdomain only after DNS, routing, and TLS work.
+3. Add the endpoint to Codex as a remote MCP and authenticate in the browser. For the CLI and current DCR flow:
+
+   ```sh
+   codex mcp add siteradar-remote --url https://YOUR-API-HOST/mcp
+   codex mcp login siteradar-remote --oauth-client-registration dcr --scopes projects:read,projects:write,audits:read,audits:run
+   ```
+
+The account grant can read its own projects or scans, create a project without editing an existing one, and queue an audit only after explicit authorization for the website. It cannot edit websites, publish, delete, or access other accounts. The MCP login password stays on the SiteRadar API host. Local stdio configuration is a separate option; a documentation page URL is not an MCP endpoint.

@@ -61,6 +61,8 @@ function safeLoopback(raw: unknown, needsPort = true) {
 function allowedRedirect(raw: unknown) {
   if (typeof raw !== "string" || raw.length > 512) return false;
   return /^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]{1,128})$/.test(raw)
+    || raw === "https://claude.ai/api/mcp/auth_callback"
+    || /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/[A-Za-z0-9][A-Za-z0-9._~-]{0,299}$/.test(raw)
     || !!safeLoopback(raw);
 }
 const escape = (s: string) => s.replace(/[&<>"']/g, ch =>

@@ -105,6 +105,21 @@ describe("SiteRadar MCP OAuth",() => {
     expect(denied.searchParams.get("error")).toBe("access_denied");
   });
 
+  it("registers Claude, Gemini CLI, and documented Gemini redirect origins without permitting arbitrary redirects", async () => {
+    for (const uri of ["https://claude.ai/api/mcp/auth_callback", "http://localhost:55123/oauth/callback",
+      "https://oauth-redirect.googleusercontent.com/r/test-app-siteradar-site",
+      "https://oauth-redirect-test.googleusercontent.com/a/test-app-siteradar-site"]) {
+      const reg=await register([uri]);
+      expect(reg.status).toBe(201);
+      const {client_id:id}=await reg.json();
+      expect((await start(id,{redirect_uri:uri})).status).toBe(200);
+      expect((await start(id,{redirect_uri:uri+"/"})).status).toBe(400);
+    }
+    for (const uri of ["https://claude.ai/api/mcp/auth_callback?next=https://x.test",
+      "https://oauth-redirect.googleusercontent.com/r/../escape",
+      "https://oauth-redirect.googleusercontent.com.evil.test/r/app"]) expect((await register([uri])).status).toBe(400);
+  });
+
   it("binds consent to the exact browser transaction, client, redirect, resource, and verifier", async () => {
     const {client_id:id} = await (await register()).json();
     const {client_id:otherId} = await (await register()).json();

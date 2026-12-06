@@ -21,6 +21,7 @@ import { enqueueScan } from "./scan-queue.ts";
 import { compareArchiveBacklinkHosts, publicBacklinks } from "./backlink-index.ts";
 import { createMcpOAuth } from "./mcp-oauth.ts";
 import { createMcpTools } from "./mcp-tools.ts";
+import { createUptimeMonitor, type UptimeControl } from "./uptime-monitor.ts";
 
 const port = Number(process.env.PORT || 3000);
 const bindHost = process.env.BIND_HOST || "0.0.0.0";
@@ -110,6 +111,12 @@ const mcpTools = mcpOAuth && mcpIssuer ? createMcpTools({
   saveProject,getProject,getAudit,
 }) : null;
 
+// Opt in only on a deployment with durable database storage. No schedules are created by startup.
+const uptime = process.env.SITERADAR_UPTIME_ENABLED === "true" ? createUptimeMonitor(db) : null;
+const uptimeInterval = uptime ? setInterval(() => {
+  void uptime.tick().catch(() => console.error("SiteRadar uptime worker could not complete a due check."));
+},10_000).unref() : undefined;
+
 const worker = spawn(process.execPath, [fileURLToPath(new URL("./worker.ts", import.meta.url))], { stdio: "inherit", env: process.env });
 let shuttingDown = false;
 worker.on("exit", code => { if (!shuttingDown && code) console.error(`Worker exited with ${code}.`); });
@@ -156,6 +163,27 @@ const server = createServer(async (req, res) => {
       const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });
     }
     const current = currentUser(req);
+    const uptimeRoute = /^\/api\/projects\/([a-z0-9-]{1,80})\/uptime$/i.exec(url.pathname);
+    if (uptimeRoute) {
+      res.setHeader("Cache-Control","private, no-store");
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res,403,{error:"Request origin is not allowed."});
+      if (!current) return unauthorized(res);
+      if (!uptime) return json(res,503,{error:"Uptime monitoring is disabled on this deployment."});
+      if (!getProject(uptimeRoute[1],current.id)) return json(res,404,{error:"Project not found."});
+      if (req.method === "GET") return json(res,200,{data:uptime.get(current.id,uptimeRoute[1])});
+      if (req.method !== "POST") return json(res,405,{error:"Method not allowed."});
+      if (!req.headers["content-type"]?.startsWith("application/json")) return json(res,415,{error:"Expected JSON."});
+      const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json(res,400,{error:"Invalid monitoring settings."});
+      const keys = Object.keys(body);
+      const settings: UptimeControl|null = body.enabled===false && keys.length===1 ? {enabled:false}
+        : body.enabled===true && body.consent===true && [15,30,60].includes(body.minutes) && keys.length===3
+        ? {enabled:true,consent:true,minutes:body.minutes} : null;
+      if (!settings) return json(res,400,{error:"Choose an interval and explicitly authorize checking the saved HTTPS homepage."});
+      const data=uptime.configure(current.id,uptimeRoute[1],settings);
+      return data ? json(res,200,{data}) : json(res,409,{error:"The project is not eligible or the monitoring limit was reached."});
+    }
+
     if (url.pathname === "/api/pro/client-report" && req.method === "GET") {
       res.setHeader("Cache-Control", "private, no-store");
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
@@ -313,5 +341,5 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { error: "Not found" });
   } catch (error) { return json(res, error instanceof BillingError ? error.status : 400, { error: error instanceof Error ? error.message : "Request failed." }); }
 });
-function shutdown() { if (shuttingDown) return; shuttingDown = true; worker.kill("SIGTERM"); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); }
+function shutdown() { if (shuttingDown) return; shuttingDown = true; if (uptimeInterval) clearInterval(uptimeInterval); worker.kill("SIGTERM"); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); }
 process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown); server.listen(port, bindHost, () => console.log(`SiteRadar API listening on port ${port}`));

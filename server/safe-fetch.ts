@@ -38,11 +38,22 @@ export type SafeResponse = {
   body: string;
   redirectChain?: string[];
 };
+export class CrawlRedirectError extends Error {
+  readonly urls: string[];
+  readonly status: number;
+
+  constructor(urls: string[], status: number) {
+    super("Too many redirects.");
+    this.urls = urls;
+    this.status = status;
+  }
+}
 export async function safeFetch(
   raw: string,
   origin: string,
   redirects = 0,
   canCrawl?: (url: string) => boolean,
+  visited: string[] = [],
 ): Promise<SafeResponse> {
   const url = validateTarget(raw);
   if (url.origin !== origin)
@@ -126,12 +137,16 @@ export async function safeFetch(
     response.status < 400 &&
     response.headers.location
   ) {
-    if (redirects >= 4) throw new Error("Too many redirects.");
+    const next = new URL(response.headers.location, url);
+    next.hash = "";
+    const trace = [...visited, url.href];
+    if (redirects >= 4 || trace.includes(next.href)) throw new CrawlRedirectError([...trace,next.href],response.status);
     const final = await safeFetch(
-      new URL(response.headers.location, url).href,
+      next.href,
       origin,
       redirects + 1,
       canCrawl,
+      trace,
     );
     return { ...final, redirectChain: [url.href, ...(final.redirectChain ?? [])] };
   }

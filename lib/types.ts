@@ -64,6 +64,7 @@ export type AuditConfig = {
 export type User = { id: string; name: string; email: string };
 export type AnswerObservation = { state: "not_returned" | "sources_unavailable" } | { state: "observed"; links: string[] };
 export type RankRecord = {
+  provider?: "serpapi" | "dataforseo";
   answers?: { answerBox: AnswerObservation; aiOverview: AnswerObservation };
   phrase: string;
   relatedSearches?: string[];
@@ -101,6 +102,7 @@ export type PerformanceReport = {
   warnings: string[];
 };
 export type Audit = {
+  auditV2?: import("./audit-v2.ts").AuditV2Report;
   scheduled?: boolean;
   monitoringChanges?: {
     kind: "missing" | "noindex" | "title" | "description" | "rank" | "rank-missing";

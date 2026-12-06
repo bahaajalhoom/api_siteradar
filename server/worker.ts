@@ -1,6 +1,8 @@
 import robotsParser from "robots-parser";
+import { createAuditV2Capture } from "./audit-v2-report.ts";
+import { finalizeAuditV2 } from "./audit-v2-run.ts";
 import { claimAudit, getAudit, saveAudit, db } from "./db.ts";
-import { safeFetch, validateTarget } from "./safe-fetch.ts";
+import { CrawlRedirectError, safeFetch, validateTarget } from "./safe-fetch.ts";
 import { createCrawlLedger } from "../lib/crawl-ledger.ts";
 import { normalizeScanUrl, maxCrawlPages, defaultCrawlSeconds, defaultLighthousePages, defaultLighthouseSeconds } from "../lib/crawl-scope.ts";
 import { summarizePerformance } from "../lib/performance-summary.ts";
@@ -83,6 +85,8 @@ async function recoverInterruptedRuns() {
   }
 }
 async function run(a: Audit) {
+  const capture = createAuditV2Capture();
+  let v2Resources: AuditResource[] | undefined;
   const snippets: {url:string;text:string}[] = [];
   let runtime: Awaited<ReturnType<typeof startAuditBrowser>> | undefined;
   try {
@@ -122,6 +126,7 @@ async function run(a: Audit) {
           a.resources.push(await inspectResource(origin, url.pathname + url.search));
       } catch { /* Invalid declarations are reported by the content checks. */ }
     }
+    if (capture.mode) v2Resources = a.resources.map(resource=>({...resource}));
     // A valid declared alternative replaces the conventional missing sitemap.
     const analysisResources = a.resources.filter(r => r.path !== '/sitemap.xml' || r.available || !a.resources!.some(other => other.path !== '/robots.txt' && !other.path.startsWith('/llms') && other.available));
     const discovery = analyzeDiscovery(analysisResources, origin);
@@ -158,7 +163,8 @@ async function run(a: Audit) {
       targeted ? queue.length : a.config.maxPages || maxCrawlPages,
       Number(process.env.CRAWLER_MAX_PAGES) || maxCrawlPages,
     );
-    const deadline = started + (Number(process.env.CRAWLER_MAX_SECONDS) || defaultCrawlSeconds) * 1000;
+    const crawlSeconds = Number(process.env.CRAWLER_MAX_SECONDS) || defaultCrawlSeconds;
+    const deadline = started + crawlSeconds * 1000;
     const canCrawl = (url: string) => robots.isAllowed(url, "SiteRadar") === true;
     const readSitemap = async (url: string) => {
       if (Date.now() >= deadline || isCancelled(a.id) || !canCrawl(url)) return null;
@@ -197,11 +203,13 @@ async function run(a: Audit) {
         crawlInsights.recordResponse(target, response);
         crawlStructure.recordResponse(target, response);
         if (!String(response.headers["content-type"]).includes("text/html")) {
+          capture.record({url:response.url,status:response.status,html:"",redirectChain:response.redirectChain});
           ledger.set(target, "non_html");
           event(a, "Skipped a non-HTML response.");
           continue;
         }
         if (analyzedUrls.has(response.url)) {
+          capture.record({url:response.url,status:response.status,html:"",redirectChain:response.redirectChain});
           ledger.set(target, "checked");
           event(a, `Skipped a URL already analyzed after redirect: ${new URL(response.url).pathname}`);
           continue;
@@ -237,6 +245,8 @@ async function run(a: Audit) {
         }
         const result = analyzeHtml(html, response.url, response.status, response.headers["x-robots-tag"]);
         if(snippets.length<3)snippets.push({url:response.url,text:`Title: ${result.page.title}\nDescription: ${result.page.description}\nContent: ${result.content}`});
+        capture.record({url:response.url,status:response.status,html,originalHtml:renderedPage?response.body:undefined,
+          robotsHeader:response.headers["x-robots-tag"],redirectChain:response.redirectChain});
         result.page.rendered = renderedPage;
         result.page.linkCounts = crawlInsights.recordPage({
           url: result.page.url, indexable: result.page.indexable, links: result.links,
@@ -290,6 +300,7 @@ async function run(a: Audit) {
           `Analyzed ${a.pages.length} page${a.pages.length === 1 ? "" : "s"}; ${a.findings.length} observations collected.`,
         );
       } catch (e) {
+        if (e instanceof CrawlRedirectError) capture.record({url:target,status:e.status,html:"",redirectChain:e.urls});
         ledger.set(target, "request_failed");
         event(
           a,
@@ -441,8 +452,13 @@ async function run(a: Audit) {
       ? Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length)
       : null;
     compareMonitoredAudit(a, crawlInsights.missingResponses());
-    a.status = "completed";
     a.completedAt = new Date().toISOString();
+    if (capture.mode) {
+      try { a.auditV2 = await finalizeAuditV2(a,capture,db,{resources:v2Resources,sitemap,pageLimit:limit,crawlSeconds}); }
+      catch { event(a,"Audit v2 evidence processing failed; version 1 measurements were preserved."); }
+    }
+    if (isCancelled(a.id)) return;
+    a.status = "completed";
     event(
       a,
       `Report ready. ${a.pages.length} pages, ${a.findings.length} grouped findings. ${a.performance ? "Lighthouse measured." : "Performance needs retry."}`,
@@ -450,6 +466,10 @@ async function run(a: Audit) {
   } catch (e) {
     a.status = "failed";
     a.error = e instanceof Error ? e.message : "The scan failed.";
+    if (capture.mode) {
+      try { a.auditV2 = await finalizeAuditV2(a,capture,db,{resources:v2Resources}); }
+      catch { /* Preserve the original scan failure. */ }
+    }
     event(a, a.error);
   } finally {
     await runtime?.close().catch(() => {});

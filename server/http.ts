@@ -116,6 +116,13 @@ worker.on("exit", code => { if (!shuttingDown && code) console.error(`Worker exi
 
 const server = createServer(async (req, res) => {
   addCors(req, res);
+  if (req.headers.origin === "https://chatgpt.com" && req.headers.host?.toLowerCase() === mcpHost &&
+      (req.url === "/mcp" || req.url === "/.well-known/oauth-protected-resource/mcp")) {
+    res.setHeader("Access-Control-Allow-Origin", "https://chatgpt.com");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, MCP-Protocol-Version");
+    res.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate");
+    res.setHeader("Vary", "Origin");
+  }
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {

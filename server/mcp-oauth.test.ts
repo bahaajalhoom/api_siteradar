@@ -82,6 +82,29 @@ describe("SiteRadar MCP OAuth",() => {
     expect((await request("/oauth/register",{method:"POST",headers:{"Content-Type":"application/json"},body:"a".repeat(10_000)})).status).toBe(413);
   });
 
+  it("supports ChatGPT callback registration and binds successful and denied replies to the issuer", async () => {
+    const cloud = "https://chatgpt.com/connector_platform_oauth_redirect";
+    for (const bad of ["https://chatgpt.com.evil.test/connector_platform_oauth_redirect",
+      cloud + "?next=https://evil.test", "https://chatgpt.com/other/path"]) {
+      expect((await register([bad])).status).toBe(400);
+    }
+    expect((await register(["https://chatgpt.com/connector/oauth/example_id-2"])).status).toBe(201);
+    const reg=await register([cloud]);
+    expect(reg.status).toBe(201);
+    const {client_id:id}=await reg.json();
+    const tx=await txFrom(await start(id,{redirect_uri:cloud}));
+    const done=await consent(tx);
+    expect(done.status).toBe(303);
+    const redirect=location(done);
+    expect(redirect.origin+redirect.pathname).toBe(cloud);
+    expect(redirect.searchParams.get("iss")).toBe(issuer);
+    expect((await exchange(id,redirect.searchParams.get("code")!,{redirect_uri:cloud})).status).toBe(200);
+    const denyTx=await txFrom(await start(id,{redirect_uri:cloud}));
+    const denied=location(await form("/oauth/authorize",{transaction:denyTx,decision:"deny"},issuer));
+    expect(denied.searchParams.get("iss")).toBe(issuer);
+    expect(denied.searchParams.get("error")).toBe("access_denied");
+  });
+
   it("binds consent to the exact browser transaction, client, redirect, resource, and verifier", async () => {
     const {client_id:id} = await (await register()).json();
     const {client_id:otherId} = await (await register()).json();

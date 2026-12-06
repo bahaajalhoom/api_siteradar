@@ -40,6 +40,7 @@ describe("remote MCP transport",()=>{
   it("requires a separate MCP grant and rejects unrelated browser origins",async()=>{
     const denied=await post("initialize",{},"browser-session");
     expect(denied.status).toBe(401);
+    expect((await post("initialize",{},"browser-session","https://chatgpt.com")).status).toBe(401);
     expect(denied.headers.get("WWW-Authenticate")).toMatch(/oauth-protected-resource/);
     expect((await post("initialize",{},"token","https://another.example")).status).toBe(403);
   });
@@ -48,6 +49,7 @@ describe("remote MCP transport",()=>{
     const init=await (await post("initialize",{protocolVersion:"2025-06-18"})).json();
     expect(init.result.protocolVersion).toBe("2025-06-18");
     const list=await (await post("tools/list",{},"read")).json();
+    expect(list.result.tools[0]._meta.securitySchemes).toEqual([{type:"oauth2",scopes:["projects:read"]}]);
     expect(list.result.tools.map((item:{name:string})=>item.name)).toEqual(["list_projects","list_audits","get_audit"]);
     expect((await call("create_project",{url:"https://example.com"},"read")).isError).toBe(true);
     expect(saveProject).not.toHaveBeenCalled();

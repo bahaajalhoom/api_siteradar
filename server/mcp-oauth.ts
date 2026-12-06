@@ -57,6 +57,12 @@ function safeLoopback(raw: unknown, needsPort = true) {
     (needsPort && !url.port)) return null;
   return url;
 }
+// Exact OpenAI-hosted OAuth callback shapes; all other remote redirects are rejected.
+function allowedRedirect(raw: unknown) {
+  if (typeof raw !== "string" || raw.length > 512) return false;
+  return /^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]{1,128})$/.test(raw)
+    || !!safeLoopback(raw);
+}
 const escape = (s: string) => s.replace(/[&<>"']/g, ch =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch] ?? ch);
 function form(res: ServerResponse, tx: string, ctx: OAuthContext, error?: string, status = 200) {
@@ -79,10 +85,11 @@ ${error ? '<p class="error" role="alert">' + escape(error) + '</p>' : ''}
 <label>Password <input required type="password" name="password" autocomplete="current-password" maxlength="256"></label>
 <button name="decision" value="approve">Sign in and allow</button><button name="decision" value="deny" formnovalidate>Deny</button></form></main></html>`);
 }
-function redirect(res: ServerResponse, ctx: OAuthContext, properties: Record<string, string>) {
+function redirect(res: ServerResponse, ctx: OAuthContext, properties: Record<string, string>, issuer: string) {
   const target = new URL(ctx.redirectUri);
   for (const [name, value] of Object.entries(properties)) target.searchParams.set(name, value);
   if (ctx.state) target.searchParams.set("state", ctx.state);
+  target.searchParams.set("iss",issuer);
   res.writeHead(303, {Location: target.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"});
   res.end();
 }
@@ -133,7 +140,7 @@ export function createMcpOAuth({
     return Number(row?.count) <= limit;
   }
   function registered(clientId: string, redirectUri: string, timestamp: number) {
-    if (!/^sr_mcp_client_[A-Za-z0-9_-]{43}$/.test(clientId) || !safeLoopback(redirectUri)) return false;
+    if (!/^sr_mcp_client_[A-Za-z0-9_-]{43}$/.test(clientId) || !allowedRedirect(redirectUri)) return false;
     const row = db.prepare("SELECT redirects FROM siteradar_mcp_clients WHERE id=? AND expires_at>?").get(clientId, timestamp);
     return !!row && (JSON.parse(String(row.redirects)) as string[]).includes(redirectUri);
   }
@@ -168,7 +175,7 @@ export function createMcpOAuth({
         json(res, 200, {issuer, authorization_endpoint: issuer + "/oauth/authorize", token_endpoint: issuer + "/oauth/token",
           registration_endpoint: issuer + "/oauth/register", revocation_endpoint: issuer + "/oauth/revoke",
           response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
-          code_challenge_methods_supported:["S256"], token_endpoint_auth_methods_supported:["none"], scopes_supported:scopeNames});
+          authorization_response_iss_parameter_supported:true, code_challenge_methods_supported:["S256"], token_endpoint_auth_methods_supported:["none"], scopes_supported:scopeNames});
         return true;
       }
       if (method === "POST" && url.pathname === "/oauth/register") {
@@ -176,7 +183,7 @@ export function createMcpOAuth({
         if (req.headers["content-type"]?.split(";", 1)[0].trim() !== "application/json") { invalid(res, 415, "invalid_request"); return true; }
         const body = JSON.parse(await boundedBody(req, 8192));
         if (!Array.isArray(body?.redirect_uris) || !body.redirect_uris.length || body.redirect_uris.length > 4 ||
-          !body.redirect_uris.every((value: unknown) => safeLoopback(value)) ||
+          !body.redirect_uris.every((value: unknown) => allowedRedirect(value)) ||
           (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") ||
           (body.grant_types !== undefined && (!Array.isArray(body.grant_types) ||
             !body.grant_types.includes("authorization_code") || body.grant_types.some((value: unknown) => !["authorization_code", "refresh_token"].includes(String(value)))))) {
@@ -223,7 +230,7 @@ export function createMcpOAuth({
         const info = JSON.parse(String(row.context)) as OAuthContext;
         if (input.decision === "deny") {
           db.prepare("DELETE FROM siteradar_mcp_transactions WHERE hash=?").run(txHash);
-          redirect(res, info, {error:"access_denied"});
+          redirect(res, info, {error:"access_denied"},issuer);
           return true;
         }
         const email = input.email.trim().toLowerCase();
@@ -242,7 +249,7 @@ export function createMcpOAuth({
           db.prepare("INSERT INTO siteradar_mcp_codes VALUES (?, ?, ?, ?)").run(digest(code), JSON.stringify(info), owner.id, now() + 2 * minute);
           db.exec("COMMIT");
         } catch (error) { db.exec("ROLLBACK"); throw error; }
-        redirect(res, info, {code});
+        redirect(res, info, {code},issuer);
         return true;
       }
       if (!allow("token_requests", 9000, time)) { invalid(res, 429, "temporarily_unavailable"); return true; }

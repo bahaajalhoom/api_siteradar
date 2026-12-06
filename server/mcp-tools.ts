@@ -63,7 +63,7 @@ export function createMcpTools(deps: Dependencies) {
     const json = (status: number, body: unknown) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(body)); };
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    if (req.headers.origin && req.headers.origin !== deps.issuer) return json(403, { error:"Origin not allowed." });
+    if (req.headers.origin && req.headers.origin !== deps.issuer && req.headers.origin !== "https://chatgpt.com") return json(403, { error:"Origin not allowed." });
     const grant = deps.authenticate(req);
     if (!grant) {
       res.setHeader("WWW-Authenticate", deps.challenge("projects:read projects:write audits:read audits:run"));
@@ -84,14 +84,15 @@ export function createMcpTools(deps: Dependencies) {
       ? params.protocolVersion : versions[0], capabilities:{tools:{}}, serverInfo:{ name:"SiteRadar",version:"1.0.0" } });
     if (method === "ping") return rpc({});
     if (method === "tools/list") return rpc({ tools:Object.entries(tools).filter(([,entry]) => grant.scopes.includes(entry.scope)).map(([name,entry]) => ({
-      name, description:entry.description, inputSchema:{type:"object",properties:entry.props,required:entry.keys,additionalProperties:false},
+      name, description:entry.description, _meta:{securitySchemes:[{type:"oauth2",scopes:[entry.scope]}]}, inputSchema:{type:"object",properties:entry.props,required:entry.keys,additionalProperties:false},
       annotations:{readOnlyHint: name !== "create_project" && name !== "start_audit", destructiveHint:false,idempotentHint:name !== "start_audit",openWorldHint:name === "start_audit"},
     })) });
     if (method !== "tools/call") return fail(-32601,"Method not found.");
     const name = params?.name;
     if (typeof name !== "string" || !Object.hasOwn(tools,name)) return fail(-32602,"Unknown tool.");
     const key = name as keyof typeof tools;
-    if (!grant.scopes.includes(tools[key].scope)) return tool({error:"This connection lacks the required scope.",scope:tools[key].scope},true);
+    if (!grant.scopes.includes(tools[key].scope)) return rpc({content:[{type:"text",text:"Authorize SiteRadar to use this tool."}],isError:true,
+      _meta:{"mcp/www_authenticate":[deps.challenge(tools[key].scope)]}});
     const args = params?.arguments ?? {};
     const owner = grant.ownerId;
     try {

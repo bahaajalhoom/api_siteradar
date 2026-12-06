@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { buildAuditV2Report, createAuditV2Capture } from "./audit-v2-report.ts";
+import { expect, it, vi } from "vitest";
+import { auditV2Mode, buildAuditV2Report, createAuditV2Capture } from "./audit-v2-report.ts";
 import { scoreAuditV2 } from "../lib/audit-v2.ts";
 import type { Audit } from "../lib/types.ts";
 
@@ -42,4 +42,17 @@ it("bounds collected HTML explicitly instead of classifying truncated markup as 
   capture.record({url,status:200,html:"h".repeat(600_000)});
   expect(capture.pages).toEqual([]);
   expect(capture.excluded).toBe(1);
+});
+
+it("defaults new backend scans to visible and preserves explicit rollout controls", () => {
+  try {
+    vi.stubEnv("AUDIT_V2_MODE", undefined);
+    expect(auditV2Mode()).toBe("visible");
+    vi.stubEnv("AUDIT_V2_MODE", "shadow");
+    expect(auditV2Mode()).toBe("shadow");
+    vi.stubEnv("AUDIT_V2_MODE", "off");
+    expect(auditV2Mode()).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

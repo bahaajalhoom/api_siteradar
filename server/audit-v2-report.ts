@@ -3,7 +3,7 @@ import { auditV2RuleVersion, consolidateAuditV2Checks, scoreAuditV2,
 import { summarizePerformance } from "../lib/performance-summary.ts";
 import type { Audit, RankRecord } from "../lib/types.ts";
 
-export function auditV2Mode(value = process.env.AUDIT_V2_MODE): "visible" | "shadow" | undefined {
+export function auditV2Mode(value = process.env.AUDIT_V2_MODE ?? "visible"): "visible" | "shadow" | undefined {
   return value === "visible" || value === "shadow" ? value : undefined;
 }
 

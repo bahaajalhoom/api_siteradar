@@ -69,9 +69,10 @@ async function readBody(req: IncomingMessage) {
 function unauthorized(res: ServerResponse) { return json(res, 401, { error: "Sign in required." }); }
 function issueSession(res: ServerResponse, userId: string) { const token = randomBytes(32).toString("hex"); db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(tokenHash(token), userId, Date.now() + 30 * 86400000); res.setHeader("Set-Cookie", `${sessionCookie}=${token}; HttpOnly; SameSite=None; Secure; Path=/; Max-Age=2592000`); }
 
-// Disabled unless the deployment explicitly configures the public HTTPS origin.
-const mcpIssuerSetting = process.env.SITERADAR_MCP_ISSUER?.trim();
-const mcpIssuer = mcpIssuerSetting ? new URL(mcpIssuerSetting).origin : undefined;
+// Use a fixed public issuer, never one derived from the request.
+const mcpIssuerSetting = process.env.SITERADAR_MCP_ISSUER?.trim() || "https://api-siteradar.apps.taqat.academy";
+const mcpIssuer = mcpIssuerSetting === "off" ? undefined : new URL(mcpIssuerSetting).origin;
+const mcpHost = mcpIssuer ? new URL(mcpIssuer).host : undefined;
 if (mcpIssuer && (!mcpIssuer.startsWith("https://") || mcpIssuerSetting !== mcpIssuer)) {
   throw new Error("SITERADAR_MCP_ISSUER must be the public HTTPS origin with no path or trailing slash.");
 }
@@ -118,8 +119,10 @@ const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
-    if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
-    if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
+    if (mcpHost && req.headers.host?.toLowerCase() === mcpHost) {
+      if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
+      if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
+    }
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");

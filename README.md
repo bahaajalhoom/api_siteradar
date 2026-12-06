@@ -123,10 +123,10 @@ for one project. Keys are returned once and stored as hashes.
 
 ## Remote SiteRadar MCP (Codex)
 
-This service exposes a scoped Streamable HTTP MCP endpoint only when explicitly enabled. It opens a SiteRadar login and consent page and does not use a report key, a browser-session token, or a password passed to Codex.
+This service exposes a scoped Streamable HTTP MCP endpoint only on its configured public hostname. It opens a SiteRadar login and consent page and does not use a report key, a browser-session token, or a password passed to Codex.
 
 1. Before any rollout, verify Taqat's mounted persistent `DATA_DIR` and test a private backup containing the SQLite database and its matching encryption key. See **Production persistence details** above.
-2. Set `SITERADAR_MCP_ISSUER` to the exact public HTTPS origin of the API (no trailing slash) on the verified deployment. The MCP endpoint is that origin plus `/mcp`. Use a branded subdomain only after DNS, routing, and TLS work.
+2. The default issuer is `https://api-siteradar.apps.taqat.academy`. Override `SITERADAR_MCP_ISSUER` with the exact public HTTPS origin (no trailing slash), or set it to `off` to disable MCP. The MCP endpoint is that origin plus `/mcp`. Use a branded subdomain only after DNS, routing, and TLS work.
 3. Add the endpoint to Codex as a remote MCP and authenticate in the browser. For the CLI and current DCR flow:
 
    ```sh

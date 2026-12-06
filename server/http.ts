@@ -13,6 +13,8 @@ import { canClaimAdminRecovery, claimAdminRecovery, hasAdminRecoveryGrant } from
 import { canVerifyAdminEmail, hasVerifiedAdminEmail, isAdminMailbox, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
+import { auditV2Mode } from "./audit-v2-report.ts";
+import { auditV2RuleVersion } from "../lib/audit-v2.ts";
 import { handleGoogleSearch } from "./google-search.ts";
 import { monitoringSettings, setMonitoring } from "./monitoring.ts";
 import { enqueueScan } from "./scan-queue.ts";
@@ -75,6 +77,10 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
+    if (req.method === "GET" && url.pathname === "/health/audit-v2") {
+      res.setHeader("Cache-Control", "no-store");
+      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off" });
+    }
     if (url.pathname.startsWith("/api/billing/") || url.pathname === "/api/billing") {
       res.setHeader("Cache-Control", "no-store");
       if (req.method === "GET" && url.pathname === "/api/billing") {

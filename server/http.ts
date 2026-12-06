@@ -133,7 +133,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
-      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off" });
+      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off", mcpAuditVisibility: Boolean(mcpTools) });
     }
     if (url.pathname.startsWith("/api/billing/") || url.pathname === "/api/billing") {
       res.setHeader("Cache-Control", "no-store");

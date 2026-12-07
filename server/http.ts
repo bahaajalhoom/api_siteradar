@@ -13,6 +13,7 @@ import { canClaimAdminRecovery, claimAdminRecovery, hasAdminRecoveryGrant } from
 import { canVerifyAdminEmail, hasVerifiedAdminEmail, isAdminMailbox, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
+import { comparePublicCatalog } from "./owned-organic-index.ts";
 import { platformAiAvailable } from "./platform-ai.ts";
 import { auditV2Mode } from "./audit-v2-report.ts";
 import { auditV2RuleVersion } from "../lib/audit-v2.ts";
@@ -303,6 +304,17 @@ const server = createServer(async (req, res) => {
       validateTarget(parsed.data.url);
       const { status, ...result } = enqueueScan(current.id, parsed.data);
       return json(res, status, result);
+    }
+    const ownedCatalog = /^\/api\/audits\/([a-z0-9-]{1,80})\/independent-competitors$/i.exec(url.pathname);
+    if (ownedCatalog && req.method === "GET") {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (!current) return unauthorized(res);
+      const audit=getAudit(ownedCatalog[1]);
+      if (!audit || audit.ownerId!==current.id || audit.synthetic || audit.status!=="completed")
+        return json(res,404,{error:"Saved scan not found."});
+      if (process.env.SITERADAR_COMPETITOR_CATALOG_ENABLED !== "true")
+        return json(res,200,{data:{status:"unavailable",source:"SiteRadar public catalog",pages:0,domains:0,results:[]}});
+      return json(res,200,{data:comparePublicCatalog(db,audit)});
     }
     const match = url.pathname.match(/^\/api\/audits\/([^/]+)$/);
     if (match && ["GET", "PATCH"].includes(req.method || "")) { if (!current) return unauthorized(res); const audit = getAudit(match[1]); if (!audit || audit.ownerId !== current.id) return json(res, 404, { error: "Scan not found." }); if (req.method === "PATCH" && ["queued", "running"].includes(audit.status)) { audit.status = "cancelled"; audit.events.push({ time: new Date().toISOString(), message: "Cancellation requested." }); saveAudit(audit); } return json(res, 200, { data: audit }); }

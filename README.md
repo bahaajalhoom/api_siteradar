@@ -150,3 +150,13 @@ Separate from optional SerpApi. A manually requested, owner-authorized Audit v2 
 The direct pilot also supports Claude with its official web-search tool. Set only the operator-owned keys for providers to run. Each configured engine can consume one reserved attempt per account/day and one per audit, sharing the same global attempt cap. The operator must configure upstream project spend controls. Gemini Google Search Grounding is not wired because its terms restrict monitoring and extraction for analytics. Neither API sample is evidence of what the corresponding consumer application showed.
 
 For the direct Perplexity adapter use the documented `perplexity/sonar` Agent API model; its evidence stays inside SiteRadar's report and is not exported by MCP. Grok API web-search samples use the operator's xAI credentials. Check applicable terms and collect any required consent before activating an upstream account.
+
+### Independent competitor discovery
+This is a narrow, operator-curated index of real public pages, not Google SERP data. It does not read other SiteRadar customers' audits and never makes outbound requests from the comparison endpoint. The collector respects robots rules, rejects cross-origin redirects and non-indexable pages, and stores only public titles, descriptions, headings and URLs.
+
+1. Choose lawful public catalog seeds for a defined vertical. Run `npm run index:public-catalog -- --confirm-public-sources https://example.org/public-page` against a persistent staging catalog; at most 20 exact URLs per invocation.
+2. Review which pages actually indexed. Compare an authorized completed audit whose keywords match the catalog, and expand sector coverage before presenting the feature beyond pilot users.
+3. Set `SITERADAR_COMPETITOR_CATALOG_ENABLED=true` only after the catalog is ready. The comparison is owner-only through `/api/audits/:id/independent-competitors`; it reports candidate domains, matched terms, coverage and source links without a claimed Google position.
+4. Keep the legacy optional Google ranking integration separate. Recheck public seeds periodically and do not equate missing candidates or stale pages with lack of real competition.
+
+Local smoke with the official public PageScore, Sitelemetry, Ahrefs and Semrush tool pages indexed four matching domains for `website audit` / `SEO audit`, explicitly marked limited coverage. No search provider or credentials were used.

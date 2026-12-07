@@ -9,6 +9,7 @@
     "start": "node server/http.ts",
     "preworker": "node scripts/ensure-playwright.mjs",
     "worker": "node server/worker.ts",
+    "index:public-catalog": "node scripts/collect-public-catalog.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

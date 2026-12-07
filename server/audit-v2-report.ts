@@ -91,7 +91,7 @@ function summarizeVisibility(audit: Audit, aiModeQueries: AuditV2VisibilityQuery
           result?.state === "observed" ? links.length ? "citations_observed" as const : "no_citations_returned" as const :
           result?.state === "sources_unavailable" ? "data_incomplete" as const : "feature_not_returned" as const,
         citations:links.length, siteCitations:links.filter(relevant).length};
-    }), ...(!audit.synthetic ? aiModeQueries.filter(row => row.engine === googleAiModeEngine || platformAnswerEngines.some(engine=>engine===row.engine)).slice(0,5) : [])],
+    }), ...(!audit.synthetic ? aiModeQueries.filter(row => row.engine === googleAiModeEngine || platformAnswerEngines.some(engine=>engine===row.engine)).slice(0,6) : [])],
   };
 }
 

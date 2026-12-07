@@ -5,7 +5,9 @@ export const googleAiOverviewEngine = "Google AI Overview";
 export const googleAiModeEngine = "Google AI Mode";
 export const platformAiEngine = "OpenAI API web search";
 export const platformClaudeEngine = "Claude API web search";
-export const platformAnswerEngines = [platformAiEngine, platformClaudeEngine] as const;
+export const platformPerplexityEngine = "Perplexity Sonar API web search";
+export const platformXaiEngine = "Grok API web search";
+export const platformAnswerEngines = [platformAiEngine, platformClaudeEngine, platformPerplexityEngine, platformXaiEngine] as const;
 
 export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] | undefined,
   engine: typeof googleAiOverviewEngine | typeof googleAiModeEngine | (typeof platformAnswerEngines)[number] = googleAiOverviewEngine) {

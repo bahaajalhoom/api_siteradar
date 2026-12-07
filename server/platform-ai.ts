@@ -2,14 +2,18 @@ import type { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
 import type { AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
 import type { AuditConfig } from "../lib/types.ts";
+import { requestXaiEvidence } from "./platform-ai-xai.ts";
+import { requestPerplexityEvidence } from "./platform-ai-perplexity.ts";
 import { requestClaudeEvidence } from "./platform-ai-claude.ts";
-import { platformAiEngine, platformClaudeEngine } from "../lib/audit-observed-visibility.ts";
+import { platformAiEngine, platformClaudeEngine, platformPerplexityEngine, platformXaiEngine } from "../lib/audit-observed-visibility.ts";
 
 type Environment = Record<string, string | undefined>;
 
 const engines = {
   OPENAI: {engine:platformAiEngine, name:"OpenAI API"},
   CLAUDE: {engine:platformClaudeEngine, name:"Anthropic API"},
+  PERPLEXITY: {engine:platformPerplexityEngine, name:"Perplexity API"},
+  XAI: {engine:platformXaiEngine, name:"xAI API"},
 } as const;
 type Provider = keyof typeof engines;
 
@@ -18,7 +22,7 @@ function settings(env: Environment, provider: Provider = "OPENAI") {
   const model = env[`SITERADAR_PLATFORM_${provider}_MODEL`]?.trim();
   const cap = Number(env.SITERADAR_PLATFORM_AI_DAILY_CAP);
   return env.SITERADAR_PLATFORM_AI_ENABLED === "true" && key && model &&
-    /^[a-z0-9][a-z0-9._-]{1,100}$/i.test(model) && Number.isInteger(cap) && cap > 0 && cap <= 100
+    (provider === "PERPLEXITY" ? model === "perplexity/sonar" : /^[a-z0-9][a-z0-9._-]{1,100}$/i.test(model)) && Number.isInteger(cap) && cap > 0 && cap <= 100
     ? { key, model, cap } : null;
 }
 
@@ -119,7 +123,7 @@ export async function collectPlatformAi(config: AuditConfig, owner: string, id: 
   try {
     if (!claim(dependencies.db,id,owner,checkedAt.slice(0,10),setup.cap,name)) return { ...unavailable, state:"budget_not_available" };
     if (name !== "OPENAI") {
-      const result = await requestClaudeEvidence({
+      const result = await ({CLAUDE:requestClaudeEvidence, PERPLEXITY:requestPerplexityEvidence, XAI:requestXaiEvidence}[name])({
         key:setup.key, model:setup.model, query:phrase, language:config.language, request:dependencies.request ?? fetch,
       });
       const safe = result.links.slice(0,20).map(safeCitation);

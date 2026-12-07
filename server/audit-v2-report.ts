@@ -1,6 +1,7 @@
 import { auditV2RuleVersion, consolidateAuditV2Checks, scoreAuditV2,
-  type AuditV2Check, type AuditV2PageInput, type AuditV2Report } from "../lib/audit-v2.ts";
+  type AuditV2Check, type AuditV2PageInput, type AuditV2Report, type AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
 import { summarizePerformance } from "../lib/performance-summary.ts";
+import { googleAiModeEngine } from "../lib/audit-observed-visibility.ts";
 import type { Audit, RankRecord } from "../lib/types.ts";
 
 export function auditV2Mode(value = process.env.AUDIT_V2_MODE ?? "visible"): "visible" | "shadow" | undefined {
@@ -42,7 +43,7 @@ const redact = (value: string | undefined, limit = 300) => value?.slice(0, 2500)
   .replace(/([?&](?:access[_-]?token|token|password|passwd|secret|api[_-]?key|session|signature)=)[^&#\s]+/gi,"$1[redacted]")
   .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"").slice(0,limit);
 
-function summarizeVisibility(audit: Audit) {
+function summarizeVisibility(audit: Audit, aiModeQueries: AuditV2VisibilityQuery[] = []) {
   const saved = audit.synthetic ? [] : audit.rankings ?? [];
   const unique = new Map<string,RankRecord>();
   for (const rank of saved) {
@@ -80,7 +81,7 @@ function summarizeVisibility(audit: Audit) {
   }
   return {
     organic:summary(organic), ai:summary(measured), citationRates,
-    aiQueries:ranks.filter(rank=>rank.answers || rank.error).map(rank=>{
+    aiQueries:[...ranks.filter(rank=>rank.answers || rank.error).map(rank=>{
       const result=rank.answers?.aiOverview;
       const links=measuredLinks(rank);
       return {phrase: redact(rank.phrase,120) ?? "", provider:provider(rank), engine:"Google AI Overview",
@@ -90,7 +91,7 @@ function summarizeVisibility(audit: Audit) {
           result?.state === "observed" ? links.length ? "citations_observed" as const : "no_citations_returned" as const :
           result?.state === "sources_unavailable" ? "data_incomplete" as const : "feature_not_returned" as const,
         citations:links.length, siteCitations:links.filter(relevant).length};
-    }),
+    }), ...(!audit.synthetic ? aiModeQueries.filter(row => row.engine === googleAiModeEngine).slice(0,2) : [])],
   };
 }
 
@@ -111,7 +112,7 @@ function retainEvidence(check: AuditV2Check): AuditV2Check {
 
 export function buildAuditV2Report(audit:Audit, collected:AuditV2PageInput[], inputChecks:AuditV2Check[], measuredAt:string,
   options:{mode?:"visible"|"shadow";captureExcluded?:number;previousAuditId?:string;semantic?:AuditV2Report["semantic"];
-    assessments?:AuditV2Report["assessments"]; aeoCoverage?:AuditV2Report["aeoCoverage"]; fieldPerformance?:AuditV2Report["fieldPerformance"]; effectivePageLimit?:number; crawlSeconds?:number} = {}): AuditV2Report {
+    assessments?:AuditV2Report["assessments"]; aeoCoverage?:AuditV2Report["aeoCoverage"]; fieldPerformance?:AuditV2Report["fieldPerformance"]; effectivePageLimit?:number; crawlSeconds?:number; aiModeQueries?:AuditV2VisibilityQuery[]} = {}): AuditV2Report {
   const coverage = audit.crawlCoverage;
   const publicPages = audit.pages.filter(page=>page.status>=200 && page.status<300 && page.indexable);
   const sampleUrls = [...new Set([...audit.pages,...collected].map(p=>redact(p.url,2048)!))];
@@ -159,7 +160,7 @@ export function buildAuditV2Report(audit:Audit, collected:AuditV2PageInput[], in
   const performanceEligible = audit.performanceCoverage?.eligible ?? (successful.length || undefined);
   const scoringInputs = {sampleUrls,siteCoverage,lab:lighthouse,performanceEligible};
   const metrics = scoreAuditV2({checks:boundedChecks,...scoringInputs});
-  const visibility = summarizeVisibility(audit);
+  const visibility = summarizeVisibility(audit, options.aiModeQueries);
   const performanceSample = summarizePerformance(audit);
   return {
     auditVersion:"2",ruleVersion:auditV2RuleVersion,measuredAt,mode:options.mode ?? "visible",...metrics,checks:boundedChecks,scoringInputs,

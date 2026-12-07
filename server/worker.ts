@@ -18,6 +18,9 @@ import { renderedIndexingChanges } from "./rendered-indexing.ts";
 import { startAuditBrowser } from "./browser-audit.ts";
 import { compareMonitoredAudit, queueDueMonitoring } from "./monitoring.ts";
 import { checkRankings } from "./rankings.ts";
+import { collectGoogleAiMode } from "./google-ai-mode.ts";
+import { getSecret } from "./secrets.ts";
+import type { AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
 import { saveProject } from "./db.ts";
 import {
   acquireWorkerLease,
@@ -87,13 +90,14 @@ async function recoverInterruptedRuns() {
 async function run(a: Audit) {
   const capture = createAuditV2Capture();
   let v2Resources: AuditResource[] | undefined;
+  let aiModeQueries: AuditV2VisibilityQuery[] = [];
   const snippets: {url:string;text:string}[] = [];
   let runtime: Awaited<ReturnType<typeof startAuditBrowser>> | undefined;
   try {
     const start = validateTarget(a.url);
     const origin = start.origin;
     const started = Date.now();
-    if (a.config.keywords.length) a.config.keywordSource = "provided";
+    if (a.config.keywords.length && a.config.keywordSource !== "extracted") a.config.keywordSource = "provided";
     event(a, "Validating public DNS and checking robots.txt");
     const robotsResponse = await safeFetch(`${origin}/robots.txt`, origin);
     // The CommonJS package exports a callable function at runtime.
@@ -385,6 +389,15 @@ async function run(a: Audit) {
       );
     }
     if(isCancelled(a.id)) { a.status='cancelled'; return; }
+    if (a.ownerId && !a.synthetic && !a.scheduled && capture.mode === "visible" && a.config.trackGoogleAiMode === true) {
+      const owner = a.ownerId;
+      aiModeQueries = await collectGoogleAiMode(a.config, {
+        getPersonalKey: () => getSecret(owner, "serpapi", false),
+        canContinue: () => !isCancelled(a.id),
+      });
+      if (aiModeQueries.length) event(a, `Recorded ${aiModeQueries.length} Google AI Mode check attempts.`);
+    }
+    if(isCancelled(a.id)) { a.status='cancelled'; return; }
     event(a, 'Reviewing sampled page content, discovery files and up to four keywords with Ollama');
     const semantic=await semanticReview(a,snippets);
     a.semanticReview=semantic.review;
@@ -454,7 +467,7 @@ async function run(a: Audit) {
     compareMonitoredAudit(a, crawlInsights.missingResponses());
     a.completedAt = new Date().toISOString();
     if (capture.mode) {
-      try { a.auditV2 = await finalizeAuditV2(a,capture,db,{resources:v2Resources,sitemap,pageLimit:limit,crawlSeconds}); }
+      try { a.auditV2 = await finalizeAuditV2(a,capture,db,{resources:v2Resources,sitemap,pageLimit:limit,crawlSeconds,aiModeQueries}); }
       catch { event(a,"Audit v2 evidence processing failed; version 1 measurements were preserved."); }
     }
     if (isCancelled(a.id)) return;

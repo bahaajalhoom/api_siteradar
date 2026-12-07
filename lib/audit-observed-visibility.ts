@@ -2,12 +2,15 @@ import type { AuditV2Report } from "./audit-v2.ts";
 
 export const googleAiOverviewEngine = "Google AI Overview";
 
-export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] | undefined) {
-  const queries = (visibility?.aiQueries ?? []).filter(row => row.engine === googleAiOverviewEngine);
+export const googleAiModeEngine = "Google AI Mode";
+
+export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] | undefined,
+  engine: typeof googleAiOverviewEngine | typeof googleAiModeEngine = googleAiOverviewEngine) {
+  const queries = (visibility?.aiQueries ?? []).filter(row => row.engine === engine);
   const measured = queries.filter(row => row.state === "citations_observed" && row.citations > 0);
   const cited = measured.filter(row => row.siteCitations > 0).length;
   return {
-    engine: googleAiOverviewEngine,
+    engine,
     source: "audit_search_provider" as const,
     citations: {
       state: (cited ? "cited_in_sample" : measured.length ? "not_cited_in_sample"
@@ -16,5 +19,10 @@ export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] 
       matched: cited, measured: measured.length, without_usable_data: queries.length - measured.length,
     },
     brand_mentions: { state: "not_measured" as const },
+    ...(engine === googleAiModeEngine && queries.length ? { samples: queries.slice(0, 2).map(row => ({
+      query: row.phrase, state: row.state, checked_at: row.checkedAt, requested_market: row.market,
+      language: row.language, device: row.device, citations: row.citations, site_citations: row.siteCitations,
+      ...(row.sourceLinks?.length ? { source_links: row.sourceLinks.slice(0, 20) } : {}),
+    })) } : {}),
   };
 }

@@ -57,6 +57,7 @@ export type AuditConfig = {
   includeUrls?: string[];
   performancePages?: number;
   indexPublicBacklinks?: boolean;
+  trackGoogleAiMode?: boolean;
   keywords: string[];
   keywordSource?: "provided" | "extracted";
   authorized: boolean;

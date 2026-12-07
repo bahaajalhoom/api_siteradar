@@ -135,3 +135,11 @@ This service exposes a scoped Streamable HTTP MCP endpoint only on its configure
    ```
 
 The account grant can read its own projects or scans, create a project without editing an existing one, and queue an audit only after explicit authorization for the website. It cannot edit websites, publish, delete, or access other accounts. The MCP login password stays on the SiteRadar API host. Local stdio configuration is a separate option; a documentation page URL is not an MCP endpoint.
+
+### Optional Google AI Mode observation
+
+The authorized scan input supports `trackGoogleAiMode: true`. It is off by default. The visible Audit v2 worker submits up to two distinct, explicitly saved keywords to the [SerpApi Google AI Mode endpoint](https://serpapi.com/google-ai-mode-api) using the project owner's connected personal SerpApi key; it never uses the server-wide fallback key for this feature. It does not submit page content or the audited website URL. It does not run for scheduled, synthetic, shadow, or disabled v2 audits, or for auto-extracted keywords. Charges are against the connected SerpApi account, up to two requests per opted-in manual scan.
+
+The report stores separate `Google AI Mode` query records, not mixed with Google AI Overview totals, with availability, citation counts and a bounded sample of public source URLs. Source URL query strings and fragments are removed; response text is not stored. This is evidence for sampled queries, not search-wide visibility or brand sentiment. Missing citations or an unavailable provider are not proof of absence.
+
+The existing OAuth-scoped MCP `get_audit` tool reads the same saved evidence. For an eligible saved opt-in, MCP `start_audit` requires `ai_mode_credits_confirmed: true` after confirming the possible provider usage with the user.

@@ -133,7 +133,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
-      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off", mcpAuditVisibility: Boolean(mcpTools) });
+      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off", mcpAuditVisibility: Boolean(mcpTools), googleAiModeAudit: auditV2Mode() === "visible" });
     }
     if (url.pathname.startsWith("/api/billing/") || url.pathname === "/api/billing") {
       res.setHeader("Cache-Control", "no-store");
@@ -307,7 +307,8 @@ const server = createServer(async (req, res) => {
     if (match && ["GET", "PATCH"].includes(req.method || "")) { if (!current) return unauthorized(res); const audit = getAudit(match[1]); if (!audit || audit.ownerId !== current.id) return json(res, 404, { error: "Scan not found." }); if (req.method === "PATCH" && ["queued", "running"].includes(audit.status)) { audit.status = "cancelled"; audit.events.push({ time: new Date().toISOString(), message: "Cancellation requested." }); saveAudit(audit); } return json(res, 200, { data: audit }); }
     if (url.pathname === "/api/integrations" && req.method === "GET") {
       if (!current) return unauthorized(res);
-      return json(res, 200, { data: { serpapi: !!getSecret(current.id, "serpapi"), browser: true, ...accountEntitlements(current.id) } });
+      return json(res, 200, { data: { serpapi: !!getSecret(current.id, "serpapi"), personalSerpapi: !!getSecret(current.id, "serpapi", false),
+        googleAiMode: auditV2Mode() === "visible", browser: true, ...accountEntitlements(current.id) } });
     }
     if (url.pathname === "/api/integrations" && req.method === "POST") { if (!current) return unauthorized(res); const input = await readBody(req); if (input.provider !== "serpapi" || typeof input.key !== "string" || input.key.length > 512) return json(res, 400, { error: "Invalid provider key." }); saveSecret(current.id, "serpapi", input.key.trim()); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: "Not found" });

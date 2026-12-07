@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Audit, AuditResource } from "../lib/types.ts";
-import { auditV2RuleVersion, type AuditV2Check } from "../lib/audit-v2.ts";
+import { auditV2RuleVersion, type AuditV2Check, type AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
 import { auditV2FieldData } from "./audit-v2-field.ts";
 import { auditV2Content } from "./audit-v2-content.ts";
 import { auditV2Discovery } from "./audit-v2-discovery.ts";
@@ -51,7 +51,7 @@ function existingCrawlChecks(audit: Audit): AuditV2Check[] {
 }
 
 export async function finalizeAuditV2(audit:Audit, capture:ReturnType<typeof createAuditV2Capture>, db:DatabaseSync, options:{
-  resources?:AuditResource[]; sitemap?:ReadonlySet<string>; pageLimit?:number; crawlSeconds?:number;
+  resources?:AuditResource[]; sitemap?:ReadonlySet<string>; pageLimit?:number; crawlSeconds?:number; aiModeQueries?:AuditV2VisibilityQuery[];
 } = {}) {
   if (!capture.mode) return undefined;
   const origin = new URL(audit.url).origin;
@@ -88,7 +88,7 @@ export async function finalizeAuditV2(audit:Audit, capture:ReturnType<typeof cre
     dedupeKey:"CRAWL-COVERAGE-LOW",ruleVersion:auditV2RuleVersion,source:"Crawl ledger",
   });
   return buildAuditV2Report(audit,capture.pages,checks,audit.completedAt ?? new Date().toISOString(),{
-    mode:capture.mode,captureExcluded:capture.excluded,effectivePageLimit:options.pageLimit,crawlSeconds:options.crawlSeconds,
+    mode:capture.mode,aiModeQueries:options.aiModeQueries,captureExcluded:capture.excluded,effectivePageLimit:options.pageLimit,crawlSeconds:options.crawlSeconds,
     previousAuditId:previousAudit(db,audit),semantic:editorial.semantic,assessments:editorial.assessments,aeoCoverage,fieldPerformance,
   });
 }

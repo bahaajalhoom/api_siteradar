@@ -7,6 +7,7 @@ import type { Audit, Project } from "../lib/types.ts";
 const issuer="https://mcp.siteradar.site";
 const scopes=["projects:read","projects:write","audits:read","audits:run"];
 const config: Audit["config"]={url:"https://example.com/",country:"United States",language:"English",device:"Desktop",maxPages:25,keywords:[],authorized:true};
+const opted = {...config, keywords:["audit tools"], keywordSource:"provided" as const, trackGoogleAiMode:true};
 const project: Project={id:"a-project",name:"Example",origin:"https://example.com",config,createdAt:"2026-12-06T00:00:00Z"};
 const audit: Audit={id:"a-scan",ownerId:"owner1",projectId:project.id,name:"Example",url:"https://example.com/?private=value",status:"queued",
   createdAt:"2026-12-06T00:00:00Z",score:null,scores:[],pages:[],findings:[],events:[],config};
@@ -14,7 +15,7 @@ const query = { engine: "Google AI Overview", provider: "SerpApi", phrase: "audi
 const audited: Audit={...audit,id:"completed-scan",status:"completed",auditV2:{
   mode:"visible",overall:{score:90},checks:[],categories:[],
   visibility:{aiQueries:[query,{...query,state:"data_incomplete",citations:0,siteCitations:0},
-    {...query,engine:"Google AI Mode"}]},
+    {...query,engine:"Google AI Mode",citations:4,siteCitations:0,sourceLinks:["https://example.net/guide"]}]},
 } as unknown as AuditV2Report};
 const enqueue=vi.fn((_owner:string,_config:Audit["config"])=>({status:201,data:audit}));
 const saveProject=vi.fn((_owner:string,_config:Audit["config"])=>"a-project");
@@ -23,7 +24,7 @@ const handle=createMcpTools({
     : req.headers.authorization==="Bearer read" ? {ownerId:"owner1",scopes:["projects:read","audits:read"]} : null,
   challenge:()=>`Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp"`,
   issuer,listProjects:owner=>owner==="owner1"?[project]:[],findProject:(owner,origin)=>owner==="owner1" && origin===project.origin?project:null,
-  saveProject,getProject:(id,owner)=>id===project.id && owner==="owner1"?project:null,
+  saveProject,getProject:(id,owner)=>owner==="owner1" ? id===project.id ? project : id==="opted-project" ? {...project,id,config:opted} : null : null,
   getAudit:id=>id===audited.id?audited:id===audit.id?audit:id==="other-audit"?{...audit,id,ownerId:"owner2"}:null,
   listAudits:(owner,projectId)=>owner==="owner1"&&projectId===project.id?[audit]:[],enqueue,
 });
@@ -75,10 +76,25 @@ describe("remote MCP transport",()=>{
       engine:"Google AI Overview",source:"audit_search_provider",
       citations:{state:"cited_in_sample",matched:1,measured:1,without_usable_data:1},
       brand_mentions:{state:"not_measured"},
+    },{
+      engine:"Google AI Mode",source:"audit_search_provider",
+      citations:{state:"not_cited_in_sample",matched:0,measured:1,without_usable_data:0},
+      brand_mentions:{state:"not_measured"},
+      samples:[{query:"audit tools",state:"citations_observed",checked_at:audit.createdAt,requested_market:"US",
+        language:"English",device:"Desktop",citations:4,site_citations:0,source_links:["https://example.net/guide"]}],
     }]);
-    expect(payload(await call("get_audit",{audit_id:audit.id})).ai_visibility.engines[0].citations.state).toBe("not_measured");
+    expect(payload(await call("get_audit",{audit_id:audit.id})).ai_visibility.engines.map((row:{citations:{state:string}})=>row.citations.state)).toEqual(["not_measured","not_measured"]);
   });
 
+  it("requires an extra user confirmation for a saved Google AI Mode opt-in",async()=>{
+    enqueue.mockClear();
+    expect((await call("start_audit",{project_id:"opted-project",authorized:true})).isError).toBe(true);
+    expect(enqueue).not.toHaveBeenCalled();
+    const started = await call("start_audit",{project_id:"opted-project",authorized:true,ai_mode_credits_confirmed:true});
+    expect(started.isError).not.toBe(true);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith("owner1",opted);
+    enqueue.mockClear();
+  });
   it("requires explicit scan authorization and isolates audit output by owner",async()=>{
     expect((await call("start_audit",{project_id:project.id,authorized:false})).isError).toBe(true);
     expect((await call("start_audit",{project_id:"other-project",authorized:true})).isError).toBe(true);

@@ -56,6 +56,10 @@ describe("remote MCP transport",()=>{
   it("negotiates MCP and shows only tools scoped to the current grant",async()=>{
     const init=await (await post("initialize",{protocolVersion:"2025-06-18"})).json();
     expect(init.result.protocolVersion).toBe("2025-06-18");
+    expect(init.result.serverInfo.icons).toBeUndefined();
+    const modern = await (await post("initialize",{protocolVersion:"2025-11-25"})).json();
+    expect(modern.result.serverInfo).toMatchObject({name:"SiteRadar",title:"SiteRadar",
+      icons:[{src:expect.stringMatching(/\/favicon\.svg$/),mimeType:"image/svg+xml",sizes:["any"]}]});
     const list=await (await post("tools/list",{},"read")).json();
     expect(list.result.tools[0]._meta.securitySchemes).toEqual([{type:"oauth2",scopes:["projects:read"]}]);
     expect(list.result.tools.map((item:{name:string})=>item.name)).toEqual(["list_projects","list_audits","get_audit"]);

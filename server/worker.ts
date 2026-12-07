@@ -1,7 +1,7 @@
 import robotsParser from "robots-parser";
 import { createAuditV2Capture } from "./audit-v2-report.ts";
 import { finalizeAuditV2 } from "./audit-v2-run.ts";
-import { claimAudit, getAudit, saveAudit, db } from "./db.ts";
+import { claimAudit, recoverInterruptedAudit, saveAudit, db } from "./db.ts";
 import { CrawlRedirectError, safeFetch, validateTarget } from "./safe-fetch.ts";
 import { createCrawlLedger } from "../lib/crawl-ledger.ts";
 import { normalizeScanUrl, maxCrawlPages, defaultCrawlSeconds, defaultLighthousePages, defaultLighthouseSeconds } from "../lib/crawl-scope.ts";
@@ -38,11 +38,19 @@ for (const file of [".env.local", ".env"]) {
 }
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const lastProgressWrite = new WeakMap<Audit, number>();
-const getStatus = db.prepare("SELECT status FROM audits WHERE id=?");
+const getStatus = db.prepare("SELECT status, json_extract(body, '$.finishedAt') AS finishedAt FROM audits WHERE id=?");
 const isCancelled = (id: string) => getStatus.get(id)?.status === "cancelled";
 function event(a: Audit, message: string) {
-  if (isCancelled(a.id)) a.status = "cancelled";
+  const saved = getStatus.get(a.id);
+  if (saved?.status === "cancelled") {
+    a.status = "cancelled";
+    if (typeof saved.finishedAt === "string") a.finishedAt = saved.finishedAt;
+    delete a.completedAt;
+  }
   const now = Date.now();
+  if (a.status === "completed" || a.status === "failed" || a.status === "cancelled") {
+    a.finishedAt ??= new Date(now).toISOString();
+  }
   a.events.push({ time: new Date(now).toISOString(), message });
   if (a.events.length > 250) a.events.splice(0, a.events.length - 250);
   if (a.status !== "running" || now - (lastProgressWrite.get(a) ?? 0) >= 1500) {
@@ -76,16 +84,9 @@ async function inspectResource(origin: string, path: string): Promise<AuditResou
 }
 // A single local worker owns jobs; interrupted work fails explicitly rather than remaining stuck.
 let ownsLease = false;
-async function recoverInterruptedRuns() {
-  for (const row of db
-    .prepare("SELECT id FROM audits WHERE status='running'")
-    .all()) {
-    const a = getAudit(String(row.id));
-    if (a) {
-      a.status = "failed";
-      a.error = "Worker restarted during this scan. Run a new scan to retry.";
-      saveAudit(a);
-    }
+function recoverInterruptedRuns() {
+  for (const row of db.prepare("SELECT id FROM audits WHERE status='running'").all()) {
+    recoverInterruptedAudit(String(row.id));
   }
 }
 async function run(a: Audit) {
@@ -512,7 +513,7 @@ while (!stopping) {
       await pause(3000);
       continue;
     }
-    await recoverInterruptedRuns();
+    recoverInterruptedRuns();
     console.log("Worker lease acquired. Processing saved queue.");
   }
   try {

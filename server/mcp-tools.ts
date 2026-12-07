@@ -5,6 +5,7 @@ import { auditInput } from "./contracts.ts";
 import { googleAiModePrompts } from "./google-ai-mode.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import type { Audit, Project } from "../lib/types.ts";
+import { siteRadarIcons } from "./siteradar-brand.ts";
 
 type Grant = { ownerId: string; scopes: readonly string[] };
 type Dependencies = {
@@ -40,7 +41,9 @@ const cleanText = (value: string, max = 240) => value.replace(/[\u0000-\u001f\u0
 const publicReportUrl = (value: string) => { const url = new URL(value); url.search = ""; url.hash = ""; return url.href; };
 const projectSummary = (value: Project) => ({ id: value.id, name: cleanText(value.name), url: value.origin, created_at: value.createdAt });
 const auditSummary = (value: Audit) => ({ id: value.id, project_id: value.projectId, status: value.status,
-  created_at: value.createdAt, completed_at: value.completedAt ?? null, url: publicReportUrl(value.url),
+  created_at: value.createdAt, started_at: value.startedAt ?? null,
+  finished_at: value.finishedAt ?? (value.status === "completed" ? value.completedAt ?? null : null),
+  completed_at: value.status === "completed" ? value.completedAt ?? null : null, url: publicReportUrl(value.url),
   score: value.auditV2 && value.auditV2.mode !== "shadow" ? value.auditV2.overall.score : value.score,
   pages: value.pages.length, findings: value.auditV2 && value.auditV2.mode !== "shadow"
     ? value.auditV2.checks.filter(check => ["observed","needs_review"].includes(check.status)).length : value.findings.length,
@@ -82,8 +85,14 @@ export function createMcpTools(deps: Dependencies) {
     const rpc = (result: unknown) => json(200, {jsonrpc:"2.0",id,result});
     const fail = (code: number, message: string) => json(200, {jsonrpc:"2.0",id,error:{code,message}});
     const tool = (value: unknown, isError = false) => rpc({ content:[{type:"text",text:JSON.stringify(value)}], ...(isError ? {isError:true} : {}) });
-    if (method === "initialize") return rpc({ protocolVersion: typeof params?.protocolVersion === "string" && versions.includes(params.protocolVersion)
-      ? params.protocolVersion : versions[0], capabilities:{tools:{}}, serverInfo:{ name:"SiteRadar",version:"1.0.0" } });
+    if (method === "initialize") {
+      const version = typeof params?.protocolVersion === "string" && versions.includes(params.protocolVersion)
+        ? params.protocolVersion : versions[0];
+      return rpc({ protocolVersion: version, capabilities: {tools:{}}, serverInfo: {
+        name: "SiteRadar", version: "1.0.0",
+        ...(version === "2025-11-25" ? {title:"SiteRadar", icons:siteRadarIcons(deps.issuer)} : {}),
+      } });
+    }
     if (method === "ping") return rpc({});
     if (method === "tools/list") return rpc({ tools:Object.entries(tools).filter(([,entry]) => grant.scopes.includes(entry.scope)).map(([name,entry]) => ({
       name, description:entry.description, _meta:{securitySchemes:[{type:"oauth2",scopes:[entry.scope]}]}, inputSchema:{type:"object",properties:entry.props,required:entry.keys,additionalProperties:false},

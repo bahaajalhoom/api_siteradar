@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { db, getProject, getAudit, listAudits, saveAudit, saveProject } from "./db.ts";
+import { db, getProject, getAudit, listAudits, cancelOwnedAudit, saveProject } from "./db.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
@@ -23,7 +23,10 @@ import { enqueueScan } from "./scan-queue.ts";
 import { compareArchiveBacklinkHosts, publicBacklinks } from "./backlink-index.ts";
 import { createMcpOAuth } from "./mcp-oauth.ts";
 import { createMcpTools } from "./mcp-tools.ts";
+import { readFileSync } from "node:fs";
+import { siteRadarLogo } from "./siteradar-brand.ts";
 
+const favicon = readFileSync(new URL("../assets/siteradar-favicon.ico", import.meta.url));
 const port = Number(process.env.PORT || 3000);
 const bindHost = process.env.BIND_HOST || "0.0.0.0";
 const allowedOrigins = new Set([
@@ -128,6 +131,13 @@ const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
+    if ((req.method === "GET" || req.method === "HEAD") && ["/favicon.ico", "/favicon.svg", "/icon.svg"].includes(url.pathname)) {
+      const ico = url.pathname === "/favicon.ico";
+      res.writeHead(200, { "Content-Type": ico ? "image/x-icon" : "image/svg+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" });
+      res.end(req.method === "HEAD" ? undefined : ico ? favicon : siteRadarLogo);
+      return;
+    }
     if (mcpHost && req.headers.host?.toLowerCase() === mcpHost) {
       if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
       if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
@@ -317,7 +327,13 @@ const server = createServer(async (req, res) => {
       return json(res,200,{data:comparePublicCatalog(db,audit)});
     }
     const match = url.pathname.match(/^\/api\/audits\/([^/]+)$/);
-    if (match && ["GET", "PATCH"].includes(req.method || "")) { if (!current) return unauthorized(res); const audit = getAudit(match[1]); if (!audit || audit.ownerId !== current.id) return json(res, 404, { error: "Scan not found." }); if (req.method === "PATCH" && ["queued", "running"].includes(audit.status)) { audit.status = "cancelled"; audit.events.push({ time: new Date().toISOString(), message: "Cancellation requested." }); saveAudit(audit); } return json(res, 200, { data: audit }); }
+    if (match && ["GET", "PATCH"].includes(req.method || "")) {
+      if (!current) return unauthorized(res);
+      const audit = req.method === "PATCH" ? cancelOwnedAudit(match[1], current.id) : getAudit(match[1]);
+      if (!audit || audit.ownerId !== current.id) return json(res, 404, { error: "Scan not found." });
+      res.setHeader("Cache-Control", "private, no-store");
+      return json(res, 200, { data: audit });
+    }
     if (url.pathname === "/api/integrations" && req.method === "GET") {
       if (!current) return unauthorized(res);
       return json(res, 200, { data: { serpapi: !!getSecret(current.id, "serpapi"), personalSerpapi: !!getSecret(current.id, "serpapi", false),

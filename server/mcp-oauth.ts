@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
+import { consentPage } from "./mcp-consent-view.ts";
 
 const scopeNames = ["projects:read", "projects:write", "audits:read", "audits:run"];
 const defaultScopes = scopeNames.join(" ");
@@ -65,27 +66,13 @@ function allowedRedirect(raw: unknown) {
     || /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/[A-Za-z0-9][A-Za-z0-9._~-]{0,299}$/.test(raw)
     || !!safeLoopback(raw);
 }
-const escape = (s: string) => s.replace(/[&<>"']/g, ch =>
-  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch] ?? ch);
 function form(res: ServerResponse, tx: string, ctx: OAuthContext, error?: string, status = 200) {
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
     "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
     "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(ctx.redirectUri).origin}; frame-ancestors 'none'; base-uri 'none'`,
   });
-  const permissions: Record<string, string> = {
-    "projects:read":"Read your saved projects.", "projects:write":"Create a project when requested.",
-    "audits:read":"Read your saved audits.", "audits:run":"Queue scans for websites you own or have permission to scan.",
-  };
-  const grant = ctx.scope.split(" ").map(scope => "<li>" + permissions[scope] + "</li>").join("");
-  res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect SiteRadar</title>
-<style>body{margin:0;font:16px system-ui;color:#132e23;background:#f2f7f3}main{max-width:420px;margin:6vh auto;padding:24px;background:white;border:1px solid #d9e4dd;border-radius:16px}label{display:grid;gap:.35rem;margin:1rem 0}input{padding:.65em;border:1px solid #748c7d;border-radius:6px}button{margin:0 .4rem .2rem 0;padding:.7em 1em;border:1px solid #195134;border-radius:8px;cursor:pointer}button[value=approve]{background:#195134;color:white}.error{color:#9e2022}</style>
-<main><h1>Connect SiteRadar</h1><p>Sign in to your <a href="https://siteradar.site/">SiteRadar</a> account to connect the requesting MCP client.</p><ul>${grant}</ul><p>This connection cannot delete anything, publish changes, or access your account password.</p>
-${error ? '<p class="error" role="alert">' + escape(error) + '</p>' : ''}
-<form method="post" action="/oauth/authorize"><input type="hidden" name="transaction" value="${escape(tx)}">
-<label>Email <input required type="email" name="email" autocomplete="username" maxlength="254"></label>
-<label>Password <input required type="password" name="password" autocomplete="current-password" maxlength="256"></label>
-<button name="decision" value="approve">Sign in and allow</button><button name="decision" value="deny" formnovalidate>Deny</button></form></main></html>`);
+  res.end(consentPage(tx, ctx.scope, error));
 }
 function redirect(res: ServerResponse, ctx: OAuthContext, properties: Record<string, string>, issuer: string) {
   const target = new URL(ctx.redirectUri);

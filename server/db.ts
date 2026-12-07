@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS auth_attempts(ip TEXT PRIMARY KEY,attempts INTEGER NO
 export function saveAudit(audit: Audit) {
   audit=withResourceIds(audit);
   db.prepare(
-    "INSERT INTO audits (id,status,created_at,body,owner_id) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,body=excluded.body,owner_id=excluded.owner_id WHERE audits.status <> 'cancelled' OR excluded.status = 'cancelled'",
+    "INSERT INTO audits (id,status,created_at,body,owner_id) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,body=excluded.body,owner_id=excluded.owner_id WHERE audits.status IN ('queued','running') OR audits.status = excluded.status",
   ).run(
     audit.id,
     audit.status,
@@ -46,6 +46,45 @@ export function getAudit(id: string): Audit | null {
   const row = db.prepare("SELECT body FROM audits WHERE id=?").get(id);
   return row ? withResourceIds(JSON.parse(String(row.body)) as Audit) : null;
 }
+// Transition only the currently saved active job. Keep the latest collected evidence
+// and do not let a stale cancel request overwrite a completed report.
+function finishActiveAudit(id: string, transition: { status: "cancelled"; ownerId: string } | { status: "failed" }) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const audit = getAudit(id);
+    const allowed = audit && (transition.status === "failed" || audit.ownerId === transition.ownerId);
+    if (!audit || !allowed) {
+      db.exec("COMMIT");
+      return null;
+    }
+    const active = audit.status === "running" || (transition.status === "cancelled" && audit.status === "queued");
+    if (active) {
+      const time = new Date().toISOString();
+      audit.status = transition.status;
+      audit.finishedAt = time;
+      const message = transition.status === "failed"
+        ? "Worker restarted during this scan. Run a new scan to retry."
+        : "Cancellation requested.";
+      if (transition.status === "failed") audit.error = message;
+      audit.events = [...audit.events.slice(-249), { time, message }];
+      saveAudit(audit);
+    }
+    db.exec("COMMIT");
+    return audit;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function cancelOwnedAudit(id: string, ownerId: string) {
+  return finishActiveAudit(id, { status: "cancelled", ownerId });
+}
+
+export function recoverInterruptedAudit(id: string) {
+  return finishActiveAudit(id, { status: "failed" });
+}
+
 export function listAudits(ownerId?: string): Audit[] {
   return db
     .prepare(
@@ -110,6 +149,8 @@ export function claimAudit(): Audit | null {
     }
     const audit = JSON.parse(String(row.body)) as Audit;
     audit.status = "running";
+    audit.startedAt ??= new Date().toISOString();
+    audit.events = [...audit.events.slice(-249), { time: audit.startedAt, message: "Worker started this scan." }];
     saveAudit(audit);
     db.exec("COMMIT");
     return audit;

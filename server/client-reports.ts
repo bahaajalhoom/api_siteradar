@@ -49,9 +49,19 @@ export function readClientReport(key: string, now = Date.now()) {
     .all(String(grant.owner_id), project.id)
     .map(row => {
       const audit = JSON.parse(String(row.body)) as Audit;
-      return { completedAt: audit.completedAt ?? audit.createdAt, score: audit.score, pages: audit.pages.length,
-        findings: audit.findings.length, scores: audit.scores.map(({ category, value }) => ({ category, value })),
-        scheduled: audit.scheduled === true };
+      const v2 = audit.auditV2?.mode === "visible" ? audit.auditV2 : undefined;
+      return {
+        completedAt: audit.completedAt ?? audit.createdAt,
+        score: v2 ? v2.overall.score : audit.score,
+        pages: audit.pages.length,
+        findings: v2 ? v2.checks.filter(check => check.status === "observed" || check.status === "needs_review").length : audit.findings.length,
+        scores: v2 ? v2.categories.map(({ category, score }) => ({ category, value: score }))
+          : audit.scores.map(({ category, value }) => ({ category, value })),
+        auditVersion: v2 ? "2" : "legacy",
+        ruleVersion: v2?.ruleVersion ?? null,
+        scoreState: v2?.overall.state ?? null,
+        scheduled: audit.scheduled === true,
+      };
     });
   return { origin: project.origin, name: project.name, reports };
 }

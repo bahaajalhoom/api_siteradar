@@ -130,7 +130,8 @@ describe("SiteRadar MCP OAuth",() => {
     const page = await start(id,{scope:"projects:read audits:run"});
     const body = await page.clone().text();
     expect(body).toContain("Queue scans");
-    expect(body).toContain("cannot delete anything");
+    expect(body).toContain("delete projects");
+    expect(body).toContain('href="/favicon.svg"');
     expect(body).not.toContain("Create a project");
     expect(page.headers.get("content-security-policy")).toContain("form-action");
     const tx = await txFrom(page);
@@ -194,7 +195,7 @@ describe("SiteRadar MCP OAuth",() => {
     const {client_id:id} = await (await register([localCallback])).json();
     const browser = await chromium.launch();
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage({viewport:{width:390,height:840}});
       page.setDefaultTimeout(4000);
       let originSeen: string | undefined;
       const statuses: number[] = [];
@@ -215,6 +216,9 @@ describe("SiteRadar MCP OAuth",() => {
       const params = new URLSearchParams({client_id:id,redirect_uri:localCallback,state:"browser-state",response_type:"code",
         code_challenge:challenge,code_challenge_method:"S256",resource});
       await page.goto(issuer + "/oauth/authorize?" + params);
+      await page.getByRole("heading",{name:"Connect SiteRadar",exact:true}).waitFor();
+      expect(await page.getByRole("link",{name:"SiteRadar home"}).count()).toBe(1);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
       await page.getByLabel("Email").fill("first@example.test");
       await page.getByLabel("Password").fill("standalone password");
       await page.getByRole("button",{name:"Sign in and allow"}).click();

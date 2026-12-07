@@ -48,7 +48,9 @@ describe("Audit v2 technical and on-page checks", () => {
       page("/dates", "", "", { robotsHeader: "unavailable_after: Wed, 25 Jun 2030 15:00:00 GMT, noindex" }),
     ];
     expect(result(pages, "SEO-ROBOTS-CONFLICT", "observed")?.affectedUrls).toEqual([home]);
-    expect(result(pages, "SEO-INDEX-NOINDEX", "needs_review")?.affectedUrls).toEqual([home, home + "dates", home + "none"]);
+    expect(result(pages, "SEO-INDEX-NOINDEX", "observed")?.affectedUrls).toEqual([home, home + "dates", home + "none"]);
+    expect(result(pages, "SEO-INDEX-NOINDEX", "observed")?.severity).toBe("notice");
+    expect(result(pages, "SEO-INDEX-IMPORTANT-NOINDEX", "needs_review")?.affectedUrls).toEqual([home]);
   });
 
   it("checks canonical outcomes against known targets and marks uncrawled targets unknown", () => {
@@ -221,6 +223,20 @@ describe("Audit v2 crawl variants", () => {
       expect(result(pages, rule, "passed")?.eligibleUrls).toEqual([home + "ar", home + "en"]);
       expect(result(pages, rule, "needs_review")).toBeUndefined();
     }
+  });
+
+  it("does not ask noindexed pages to declare a canonical but still checks indexable and conflicting pages", () => {
+    const pages = [
+      page("/"),
+      page("/notice", '<meta name="robots" content="noindex, follow">'),
+      page("/header", "<title>Private</title>", "<h1>Private</h1>", {robotsHeader:"googlebot: noindex"}),
+      page("/conflict", '<meta name="robots" content="index, noindex">'),
+      page("/bad-target", '<link rel="canonical" href="/notice">'),
+    ];
+    expect(result(pages,"SEO-CANONICAL-MISSING","observed")?.affectedUrls).toEqual([home,home+"conflict"]);
+    expect(result(pages,"SEO-CANONICAL-MISSING","not_applicable")?.evidence.map(e=>e.url)).toEqual([home+"header",home+"notice"]);
+    expect(result(pages,"SEO-CANONICAL-INVALID-TARGET","observed")?.affectedUrls).toEqual([home+"bad-target"]);
+    expect(result(pages,"SEO-ROBOTS-CONFLICT","observed")?.affectedUrls).toEqual([home+"conflict"]);
   });
 
   it("shows absent canonicals as an informational finding", () => {

@@ -235,7 +235,7 @@ function analyzeIndexing(page: Page, pages: Map<string, Page>, redirectSources: 
     : outcome("unknown", evidence(url, "HTML was unavailable")));
   record("SEO-INDEX-NOINDEX", url, !noindex(page) && !current
     ? outcome("unknown", evidence(url, "HTML was unavailable"))
-    : flag(noindex(page), robots, "needs_review"));
+    : flag(noindex(page), robots));
   const homepage = new URL(url);
   if (homepage.pathname === "/" && !homepage.search) {
     record("SEO-INDEX-IMPORTANT-NOINDEX", url, !noindex(page) && !current
@@ -251,7 +251,10 @@ function analyzeIndexing(page: Page, pages: Map<string, Page>, redirectSources: 
 
   const canonicals = new Set(current.canonicals);
   const canonical = canonicalTarget(current);
-  record("SEO-CANONICAL-MISSING", url, flag(!canonicals.size, evidence(url, "Absent", canonicalSelector)));
+  const excludedWithoutCandidate = !canonicals.size && noindex(page) && !hasConflict;
+  record("SEO-CANONICAL-MISSING", url, excludedWithoutCandidate
+    ? outcome("not_applicable", evidence(url, "No canonical expected for a noindex document", canonicalSelector))
+    : flag(!canonicals.size, evidence(url, "Absent", canonicalSelector)));
   record("SEO-CANONICAL-MULTIPLE", url, flag(canonicals.size > 1, evidence(url,
     [...canonicals].map(target => target ? displayUrl(target) : "Invalid URL").join(" | "), canonicalSelector)));
   if (canonicals.size > 1 || !canonicals.size) {

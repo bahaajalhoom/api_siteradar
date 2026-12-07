@@ -25,7 +25,7 @@ describe("auditV2Content", () => {
       affectedUrls: [url("/guide")], confidence: expect.any(Number),
     })]);
     expect(matching(checks, "CONTENT-PAGE-CLASSIFICATION")).toContainEqual(expect.objectContaining({
-      status: "needs_review", severity: "notice",
+      status: "observed", severity: "notice",
       evidence: [expect.objectContaining({ observedValue: expect.stringContaining("Article / Guide") })],
     }));
     expect(matching(checks, "CONTENT-QUALITY-REVIEW")).toContainEqual(expect.objectContaining({ status: "unknown" }));

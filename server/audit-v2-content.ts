@@ -382,7 +382,7 @@ function auditPageContent($: CheerioAPI, url: string, mainText: string, nodes: N
     { match: new URL(url).pathname === "/", type: "Homepage / Brand", intent: "Navigational", signal: "root URL path" },
   ];
   const classification = selectors.find(candidate => candidate.match);
-  record("CONTENT-PAGE-CLASSIFICATION", classification ? "needs_review" : "unknown", url, {
+  record("CONTENT-PAGE-CLASSIFICATION", classification ? "observed" : "unknown", url, {
     observedValue: classification ? classification.type + " · " + classification.intent + " (" + classification.signal + ")" : "No supported page-type signal",
   });
   const wordCount = words(mainText).length;

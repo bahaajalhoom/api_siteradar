@@ -1,7 +1,7 @@
 import { auditV2RuleVersion, consolidateAuditV2Checks, scoreAuditV2,
   type AuditV2Check, type AuditV2PageInput, type AuditV2Report, type AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
 import { summarizePerformance } from "../lib/performance-summary.ts";
-import { googleAiModeEngine, platformAiEngine } from "../lib/audit-observed-visibility.ts";
+import { googleAiModeEngine, platformAnswerEngines } from "../lib/audit-observed-visibility.ts";
 import type { Audit, RankRecord } from "../lib/types.ts";
 
 export function auditV2Mode(value = process.env.AUDIT_V2_MODE ?? "visible"): "visible" | "shadow" | undefined {
@@ -91,7 +91,7 @@ function summarizeVisibility(audit: Audit, aiModeQueries: AuditV2VisibilityQuery
           result?.state === "observed" ? links.length ? "citations_observed" as const : "no_citations_returned" as const :
           result?.state === "sources_unavailable" ? "data_incomplete" as const : "feature_not_returned" as const,
         citations:links.length, siteCitations:links.filter(relevant).length};
-    }), ...(!audit.synthetic ? aiModeQueries.filter(row => row.engine === googleAiModeEngine || row.engine === platformAiEngine).slice(0,3) : [])],
+    }), ...(!audit.synthetic ? aiModeQueries.filter(row => row.engine === googleAiModeEngine || platformAnswerEngines.some(engine=>engine===row.engine)).slice(0,5) : [])],
   };
 }
 

@@ -2,31 +2,38 @@ import type { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
 import type { AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
 import type { AuditConfig } from "../lib/types.ts";
-import { platformAiEngine } from "../lib/audit-observed-visibility.ts";
+import { requestClaudeEvidence } from "./platform-ai-claude.ts";
+import { platformAiEngine, platformClaudeEngine } from "../lib/audit-observed-visibility.ts";
 
-const provider = "OpenAI API";
 type Environment = Record<string, string | undefined>;
 
-function settings(env: Environment) {
-  const key = env.SITERADAR_PLATFORM_OPENAI_KEY?.trim();
-  const model = env.SITERADAR_PLATFORM_OPENAI_MODEL?.trim();
+const engines = {
+  OPENAI: {engine:platformAiEngine, name:"OpenAI API"},
+  CLAUDE: {engine:platformClaudeEngine, name:"Anthropic API"},
+} as const;
+type Provider = keyof typeof engines;
+
+function settings(env: Environment, provider: Provider = "OPENAI") {
+  const key = env[`SITERADAR_PLATFORM_${provider}_KEY`]?.trim();
+  const model = env[`SITERADAR_PLATFORM_${provider}_MODEL`]?.trim();
   const cap = Number(env.SITERADAR_PLATFORM_AI_DAILY_CAP);
   return env.SITERADAR_PLATFORM_AI_ENABLED === "true" && key && model &&
     /^[a-z0-9][a-z0-9._-]{1,100}$/i.test(model) && Number.isInteger(cap) && cap > 0 && cap <= 100
     ? { key, model, cap } : null;
 }
 
-export function platformAiAvailable(env = process.env) { return !!settings(env); }
+export function platformAiAvailable(env = process.env) { return (Object.keys(engines) as Provider[]).some(name=>!!settings(env,name)); }
 
-function claim(db: DatabaseSync, id: string, owner: string, day: string, cap: number) {
-  db.exec(`CREATE TABLE IF NOT EXISTS platform_ai_attempts (
-    audit_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, utc_day TEXT NOT NULL
-  ); CREATE INDEX IF NOT EXISTS platform_ai_attempts_day ON platform_ai_attempts(utc_day,owner_id)`);
-  return db.prepare(`INSERT OR IGNORE INTO platform_ai_attempts (audit_id,owner_id,utc_day)
-    SELECT ?, ?, ?
-    WHERE (SELECT COUNT(*) FROM platform_ai_attempts WHERE utc_day = ?) < ?
-    AND NOT EXISTS (SELECT 1 FROM platform_ai_attempts WHERE utc_day = ? AND owner_id = ?)`)
-    .run(id, owner, day, day, cap, day, owner).changes === 1;
+function claim(db: DatabaseSync, id: string, owner: string, day: string, cap: number, name: Provider) {
+  db.exec(`CREATE TABLE IF NOT EXISTS platform_ai_provider_attempts (
+    audit_id TEXT NOT NULL, owner_id TEXT NOT NULL, utc_day TEXT NOT NULL, provider TEXT NOT NULL,
+    PRIMARY KEY (audit_id,provider)
+  ); CREATE INDEX IF NOT EXISTS platform_ai_provider_attempts_day ON platform_ai_provider_attempts(utc_day,owner_id,provider)`);
+  return db.prepare(`INSERT OR IGNORE INTO platform_ai_provider_attempts (audit_id,owner_id,utc_day,provider)
+    SELECT ?, ?, ?, ?
+    WHERE (SELECT COUNT(*) FROM platform_ai_provider_attempts WHERE utc_day = ?) < ?
+    AND NOT EXISTS (SELECT 1 FROM platform_ai_provider_attempts WHERE utc_day = ? AND owner_id = ? AND provider = ?)`)
+    .run(id, owner, day, name, day, cap, day, owner, name).changes === 1;
 }
 
 function safeCitation(value: unknown) {
@@ -93,8 +100,8 @@ async function boundedBody(response: Response) {
 
 export async function collectPlatformAi(config: AuditConfig, owner: string, id: string, dependencies: {
   db: DatabaseSync; request?: typeof fetch; now?: () => Date; env?: Environment;
-}): Promise<AuditV2VisibilityQuery | undefined> {
-  const setup = settings(dependencies.env ?? process.env);
+}, name: Provider = "OPENAI"): Promise<AuditV2VisibilityQuery | undefined> {
+  const setup = settings(dependencies.env ?? process.env,name);
   if (!setup || config.trackPlatformAi !== true || !config.authorized || !URL.canParse(config.url)) return;
   // The fallback shares only a validated public hostname, not paths, HTML or account information.
   const host = new URL(config.url).hostname.toLowerCase().replace(/\.$/,"");
@@ -103,14 +110,26 @@ export async function collectPlatformAi(config: AuditConfig, owner: string, id: 
     ? config.keywords.find(q => /^[\p{L}\p{N}\p{M} ,،?؟.'’()\-]{3,120}$/u.test(q))
     : undefined;
   const phrase = topic ?? `What is ${host} and what does it offer?`;
-  const queryKind = topic ? "user_topic" as const : "named_domain" as const;
+  const queryKind = topic && !topic.toLowerCase().includes(host.replace(/^www\./,"")) ? "user_topic" as const : "named_domain" as const;
   const checkedAt = (dependencies.now ?? (()=>new Date()))().toISOString();
   const country=({ "United States":"US","United Kingdom":"GB","Germany":"DE","Saudi Arabia":"SA","United Arab Emirates":"AE","Israel":"IL" } as Record<string,string>)[config.country];
-  const base = { phrase, provider, engine:platformAiEngine, checkedAt, language:config.language, device:"API",
-    market:country ? config.country : "", model:setup.model, queryKind };
+  const base = { phrase, provider:engines[name].name, engine:engines[name].engine, checkedAt, language:config.language, device:"API",
+    market:name === "OPENAI" && country ? config.country : "", model:setup.model, queryKind };
   const unavailable = { ...base, state:"provider_unavailable", citations:0, siteCitations:0 };
   try {
-    if (!claim(dependencies.db,id,owner,checkedAt.slice(0,10),setup.cap)) return { ...unavailable, state:"budget_not_available" };
+    if (!claim(dependencies.db,id,owner,checkedAt.slice(0,10),setup.cap,name)) return { ...unavailable, state:"budget_not_available" };
+    if (name !== "OPENAI") {
+      const result = await requestClaudeEvidence({
+        key:setup.key, model:setup.model, query:phrase, language:config.language, request:dependencies.request ?? fetch,
+      });
+      const safe = result.links.slice(0,20).map(safeCitation);
+      const links = [...new Map(safe.flatMap(link=>link ? [[link.url,link] as const] : [])).values()];
+      const complete=result.state==="citations_observed" && safe.length===result.links.length && safe.every(Boolean) && !!links.length;
+      return {...base, state:complete ? "citations_observed" : result.state==="citations_observed" ? "data_incomplete" : result.state,
+        citations:links.length, siteCitations:links.filter(link=>link.host === host.replace(/^www\./,"") || link.host.endsWith("."+host.replace(/^www\./,""))).length,
+        ...(links.length ? {sourceLinks:links.map(link=>link.url)} : {}),
+      };
+    }
     const response = await (dependencies.request ?? fetch)("https://api.openai.com/v1/responses",{
       method:"POST", redirect:"error", signal:AbortSignal.timeout(15_000),
       headers:{Authorization:"Bearer "+setup.key,"Content-Type":"application/json"},
@@ -124,4 +143,9 @@ export async function collectPlatformAi(config: AuditConfig, owner: string, id: 
     if (!response.ok) { await response.body?.cancel(); return unavailable; }
     return {...base,...readPlatformAi(await boundedBody(response),host)};
   } catch { return unavailable; }
+}
+
+export async function collectPlatformAiSamples(config:AuditConfig,owner:string,id:string,dependencies:Parameters<typeof collectPlatformAi>[3]) {
+  const samples = await Promise.all((Object.keys(engines) as Provider[]).map(name=>collectPlatformAi(config,owner,id,dependencies,name)));
+  return samples.filter((row): row is AuditV2VisibilityQuery => !!row);
 }

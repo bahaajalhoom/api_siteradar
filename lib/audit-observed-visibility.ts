@@ -4,9 +4,11 @@ export const googleAiOverviewEngine = "Google AI Overview";
 
 export const googleAiModeEngine = "Google AI Mode";
 export const platformAiEngine = "OpenAI API web search";
+export const platformClaudeEngine = "Claude API web search";
+export const platformAnswerEngines = [platformAiEngine, platformClaudeEngine] as const;
 
 export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] | undefined,
-  engine: typeof googleAiOverviewEngine | typeof googleAiModeEngine | typeof platformAiEngine = googleAiOverviewEngine) {
+  engine: typeof googleAiOverviewEngine | typeof googleAiModeEngine | (typeof platformAnswerEngines)[number] = googleAiOverviewEngine) {
   const queries = (visibility?.aiQueries ?? []).filter(row => row.engine === engine);
   const measured = queries.filter(row => row.state === "citations_observed" && row.citations > 0);
   const cited = measured.filter(row => row.siteCitations > 0).length;

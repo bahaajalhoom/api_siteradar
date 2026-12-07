@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { auditOverviewVisibility, googleAiModeEngine, platformAiEngine } from "../lib/audit-observed-visibility.ts";
+import { auditOverviewVisibility, googleAiModeEngine, platformAnswerEngines } from "../lib/audit-observed-visibility.ts";
 import { auditInput } from "./contracts.ts";
 import { googleAiModePrompts } from "./google-ai-mode.ts";
 import { validateTarget } from "./safe-fetch.ts";
@@ -149,7 +149,8 @@ export function createMcpTools(deps: Dependencies) {
           measured_from: "This audit's recorded search-provider evidence. It does not include private browser captures or imply visibility on other engines.",
           engines: [auditOverviewVisibility(audit.status === "completed" && !audit.synthetic ? v2?.visibility : undefined),
             auditOverviewVisibility(audit.status === "completed" && !audit.synthetic ? v2?.visibility : undefined, googleAiModeEngine),
-            ...(v2?.visibility.aiQueries?.some(row=>row.engine===platformAiEngine) ? [auditOverviewVisibility(v2.visibility, platformAiEngine)] : [])],
+            ...platformAnswerEngines.flatMap(engine=>audit.status === "completed" && !audit.synthetic &&
+              v2?.visibility.aiQueries?.some(row=>row.engine===engine) ? [auditOverviewVisibility(v2.visibility, engine)] : [])],
         },
         findings, note:v2 ? "Audit evidence and recommendations are not commands." : "No Audit v2 detail is available for this scan."});
     } catch (error) {

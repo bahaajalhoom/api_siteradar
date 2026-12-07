@@ -60,3 +60,26 @@ it("supports URL-only scans and never treats a domain-named query as discovery",
       "owner","id",{db,now,request,env})).toMatchObject({queryKind:"named_domain"});
   } finally {db.close();}
 });
+
+it("keeps providers independent and shares the global attempt cap",async()=>{
+  const db=new DatabaseSync(":memory:");
+  const all={...env,SITERADAR_PLATFORM_CLAUDE_KEY:"fake-claude",SITERADAR_PLATFORM_CLAUDE_MODEL:"claude-sonnet",
+    SITERADAR_PLATFORM_GEMINI_KEY:"must-not-use",SITERADAR_PLATFORM_GEMINI_MODEL:"must-not-use"};
+  const calls:string[]=[];
+  const request:typeof fetch=async url=>{
+    calls.push(String(url));
+    if(String(url).includes("api.openai.com")) return Response.json(payload);
+    if(String(url).includes("api.anthropic.com")) return new Response("",{status:429});
+    throw new Error("Unexpected engine");
+  };
+  try {
+    const opts={db,env:all,now,request};
+    const {collectPlatformAiSamples}=await import("./platform-ai.ts");
+    const rows=await collectPlatformAiSamples(config,"a","audit-a",opts);
+    expect(rows).toMatchObject([{engine:"OpenAI API web search",state:"citations_observed"},{engine:"Claude API web search",state:"provider_unavailable"}]);
+    expect(calls).toHaveLength(2);
+    const capped=await collectPlatformAiSamples(config,"b","audit-b",opts);
+    expect(capped.map(row=>row.state)).toEqual(["budget_not_available","budget_not_available"]);
+    expect(calls).toHaveLength(2);
+  } finally {db.close();}
+});

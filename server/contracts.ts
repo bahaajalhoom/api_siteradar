@@ -19,6 +19,7 @@ export const auditInput = z.object({
   performancePages: z.number().int().min(0).max(100).optional(),
   indexPublicBacklinks: z.boolean().optional(),
   trackGoogleAiMode: z.boolean().optional(),
+  trackPlatformAi: z.boolean().optional(),
   keywordSource: z.enum(["provided", "extracted"]).optional(),
   keywords: z.array(z.string().trim().min(1).max(120)).max(200),
   authorized: z.literal(true),

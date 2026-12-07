@@ -31,6 +31,8 @@ export type AuditV2VisibilityQuery = {
   phrase: string; provider: string; engine: string; checkedAt: string;
   language: string; device: string; market: string; state: string; citations: number; siteCitations: number;
   sourceLinks?: string[];
+  model?: string;
+  queryKind?: "named_domain" | "user_topic";
 };
 type SemanticRating = {quote:string; confidence:number; score:number};
 export type AuditV2SemanticPage = {

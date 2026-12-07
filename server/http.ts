@@ -13,6 +13,7 @@ import { canClaimAdminRecovery, claimAdminRecovery, hasAdminRecoveryGrant } from
 import { canVerifyAdminEmail, hasVerifiedAdminEmail, isAdminMailbox, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
+import { platformAiAvailable } from "./platform-ai.ts";
 import { auditV2Mode } from "./audit-v2-report.ts";
 import { auditV2RuleVersion } from "../lib/audit-v2.ts";
 import { handleGoogleSearch } from "./google-search.ts";
@@ -133,7 +134,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
-      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off", mcpAuditVisibility: Boolean(mcpTools), googleAiModeAudit: auditV2Mode() === "visible" });
+      return json(res, 200, { auditVersion: "2", ruleVersion: auditV2RuleVersion, mode: auditV2Mode() ?? "off", mcpAuditVisibility: Boolean(mcpTools), googleAiModeAudit: auditV2Mode() === "visible", platformAi: auditV2Mode() === "visible" && platformAiAvailable() });
     }
     if (url.pathname.startsWith("/api/billing/") || url.pathname === "/api/billing") {
       res.setHeader("Cache-Control", "no-store");
@@ -308,7 +309,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/api/integrations" && req.method === "GET") {
       if (!current) return unauthorized(res);
       return json(res, 200, { data: { serpapi: !!getSecret(current.id, "serpapi"), personalSerpapi: !!getSecret(current.id, "serpapi", false),
-        googleAiMode: auditV2Mode() === "visible", browser: true, ...accountEntitlements(current.id) } });
+        googleAiMode: auditV2Mode() === "visible", platformAi: auditV2Mode() === "visible" && platformAiAvailable(), browser: true, ...accountEntitlements(current.id) } });
     }
     if (url.pathname === "/api/integrations" && req.method === "POST") { if (!current) return unauthorized(res); const input = await readBody(req); if (input.provider !== "serpapi" || typeof input.key !== "string" || input.key.length > 512) return json(res, 400, { error: "Invalid provider key." }); saveSecret(current.id, "serpapi", input.key.trim()); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: "Not found" });

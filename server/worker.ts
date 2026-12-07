@@ -18,6 +18,7 @@ import { renderedIndexingChanges } from "./rendered-indexing.ts";
 import { startAuditBrowser } from "./browser-audit.ts";
 import { compareMonitoredAudit, queueDueMonitoring } from "./monitoring.ts";
 import { checkRankings } from "./rankings.ts";
+import { collectPlatformAi } from "./platform-ai.ts";
 import { collectGoogleAiMode } from "./google-ai-mode.ts";
 import { getSecret } from "./secrets.ts";
 import type { AuditV2VisibilityQuery } from "../lib/audit-v2.ts";
@@ -396,6 +397,11 @@ async function run(a: Audit) {
         canContinue: () => !isCancelled(a.id),
       });
       if (aiModeQueries.length) event(a, `Recorded ${aiModeQueries.length} Google AI Mode check attempts.`);
+    }
+    if(isCancelled(a.id)) { a.status='cancelled'; return; }
+    if (a.ownerId && !a.synthetic && !a.scheduled && capture.mode === "visible") {
+      const result = await collectPlatformAi(a.config, a.ownerId, a.id, {db});
+      if (result) aiModeQueries.push(result);
     }
     if(isCancelled(a.id)) { a.status='cancelled'; return; }
     event(a, 'Reviewing sampled page content, discovery files and up to four keywords with Ollama');

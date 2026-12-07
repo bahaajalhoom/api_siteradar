@@ -3,9 +3,10 @@ import type { AuditV2Report } from "./audit-v2.ts";
 export const googleAiOverviewEngine = "Google AI Overview";
 
 export const googleAiModeEngine = "Google AI Mode";
+export const platformAiEngine = "OpenAI API web search";
 
 export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] | undefined,
-  engine: typeof googleAiOverviewEngine | typeof googleAiModeEngine = googleAiOverviewEngine) {
+  engine: typeof googleAiOverviewEngine | typeof googleAiModeEngine | typeof platformAiEngine = googleAiOverviewEngine) {
   const queries = (visibility?.aiQueries ?? []).filter(row => row.engine === engine);
   const measured = queries.filter(row => row.state === "citations_observed" && row.citations > 0);
   const cited = measured.filter(row => row.siteCitations > 0).length;
@@ -19,9 +20,9 @@ export function auditOverviewVisibility(visibility: AuditV2Report["visibility"] 
       matched: cited, measured: measured.length, without_usable_data: queries.length - measured.length,
     },
     brand_mentions: { state: "not_measured" as const },
-    ...(engine === googleAiModeEngine && queries.length ? { samples: queries.slice(0, 2).map(row => ({
+    ...(engine !== googleAiOverviewEngine && queries.length ? { samples: queries.slice(0, 2).map(row => ({
       query: row.phrase, state: row.state, checked_at: row.checkedAt, requested_market: row.market,
-      language: row.language, device: row.device, citations: row.citations, site_citations: row.siteCitations,
+      language: row.language, device: row.device, model: row.model, query_kind: row.queryKind, citations: row.citations, site_citations: row.siteCitations,
       ...(row.sourceLinks?.length ? { source_links: row.sourceLinks.slice(0, 20) } : {}),
     })) } : {}),
   };

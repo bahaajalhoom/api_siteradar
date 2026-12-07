@@ -202,6 +202,11 @@ test("persists only accessible Search Console properties and compares finalized 
       ? { clicks: 2, impressions: 20, ctr: 0.1, position: 9 }
       : { clicks: 6, impressions: 40, ctr: 0.15, position: 4 };
     if (!grouping) return google({ rows: [summary] });
+    if (body.dimensions?.length===2) {
+      assert.deepEqual(body.dimensions,["query","page"]);
+      assert.equal(body.rowLimit,250);
+      return google({rows:[{keys:["seo tools",site+"guide"],...summary},{keys:["unpaired"],...summary}]});
+    }
     assert.equal(body.rowLimit, 25);
     return google({ rows: [{ keys: [grouping + "-shared"], ...summary }, { keys: [grouping + (previous ? "-previous" : "-current")], ...summary }] });
   });
@@ -222,6 +227,15 @@ test("persists only accessible Search Console properties and compares finalized 
     assert.equal(report.result.data.pages.find(row => row.key === "page-current").previous, null);
     assert.equal(report.result.data.queries.find(row => row.key === "query-previous").current, null);
     assert.equal((await route("search/report?breakdown=city", { owner })).status, 400);
+    const beforePairedCalls=calls.length;
+    const paired=await route("search/report?days=7&view=query-page&propertyId=https%3A%2F%2Fevil.test",{owner});
+    assert.equal(paired.status,200);
+    assert.equal(calls.length-beforePairedCalls,2);
+    assert.equal(paired.result.data.property,site);
+    assert.deepEqual(paired.result.data.current,[{keys:["seo tools",site+"guide"],clicks:6,impressions:40,position:4}]);
+    assert.equal(paired.result.data.previous[0].clicks,2);
+    assert.equal((await route("search/report?view=query-page&breakdown=device",{owner})).status,400);
+    assert.equal((await route("search/report?view=query-page",{owner:null})).status,401);
     for (const dimension of ["device", "country"]) {
       const breakdown = await route("search/report?days=7&breakdown=" + dimension, { owner });
       assert.equal(breakdown.status, 200);

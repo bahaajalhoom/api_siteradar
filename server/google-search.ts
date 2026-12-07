@@ -154,6 +154,7 @@ function propertyFor(grant: Grant, service: Service) {
 function status(configured: boolean, grant: Grant | null) {
   return {
     configured,
+    queryPagePairs: configured,
     connected: Boolean(grant),
     searchConsole: { granted: grant?.services.includes("search") ?? false, propertyId: grant?.searchProperty ?? null },
     analytics: { granted: grant?.services.includes("analytics") ?? false, propertyId: grant?.analyticsProperty ?? null },
@@ -472,6 +473,33 @@ function searchBreakdown(query: URLSearchParams) {
   throw new RequestError(400, "Choose a device or country breakdown.");
 }
 
+function wantsQueryPageView(query: URLSearchParams) {
+  const views=query.getAll("view");
+  if (!views.length) return false;
+  if (views.length!==1 || views[0]!=="query-page" || query.has("breakdown"))
+    throw new RequestError(400, "Choose either the query-page view or one breakdown.");
+  return true;
+}
+
+async function searchQueryPageReport(token: string, property: string, length: number) {
+  const days=searchPeriods(length);
+  const rowLimit=250;
+  const endpoint=sitesUrl+"/"+encodeURIComponent(property)+"/searchAnalytics/query";
+  const read=async(range: DateRange) => {
+    const response=await apiRequest<SearchData>(endpoint,token,{
+      ...range,dimensions:["query","page"],type:"web",dataState:"final",rowLimit,
+    });
+    return (response.rows??[]).slice(0,rowLimit).flatMap(row=>{
+      if(row.keys?.length!==2||!row.keys.every(key=>typeof key==="string")) return [];
+      const [query,page]=row.keys;
+      if(!query||query.length>350||!page||page.length>3000) return [];
+      return [{keys:[query,page],clicks:row.clicks,impressions:row.impressions,position:row.position??null}];
+    });
+  };
+  const [current,previous]=await Promise.all([read(days.current),read(days.previous)]);
+  return {property,days,current,previous,rowLimit,checkedAt:new Date().toISOString()};
+}
+
 async function searchReport(token: string, propertyId: string, days: number, breakdown?: "device" | "country") {
   const periods = searchPeriods(days);
   const endpoint = sitesUrl + "/" + encodeURIComponent(propertyId) + "/searchAnalytics/query";
@@ -640,6 +668,7 @@ export async function handleGoogleSearch(
 
       const property = propertyFor(grant, service);
       const days = operation === "report" ? googleDays(url.searchParams) : 28;
+      const paired = service === "search" && operation === "report" && wantsQueryPageView(url.searchParams);
       const breakdown = service === "search" && operation === "report" ? searchBreakdown(url.searchParams) : undefined;
       if (operation === "report" && !property) throw new RequestError(400, "Select a Google property first.");
       let data: unknown;
@@ -662,7 +691,9 @@ export async function handleGoogleSearch(
         if (operation === "properties") {
           data = service === "search" ? { properties: await searchProperties(token) } : await analyticsProperties(token);
         } else if (property) {
-          data = service === "search" ? await searchReport(token, property, days, breakdown) : await analyticsReport(token, property, days);
+          data = service === "search"
+            ? (paired ? await searchQueryPageReport(token, property, days) : await searchReport(token, property, days, breakdown))
+            : await analyticsReport(token, property, days);
           if (propertyFor(currentGrant(ownerId, grant.id), service) !== property) {
             throw new RequestError(409, "The selected property changed. Reload and try again.", "connection_changed");
           }

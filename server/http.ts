@@ -8,9 +8,8 @@ import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
-import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
-import { canClaimAdminRecovery, claimAdminRecovery, hasAdminRecoveryGrant } from "./admin-recovery.ts";
-import { canVerifyAdminEmail, hasVerifiedAdminEmail, isAdminMailbox, sendAdminEmailCode, verifyAdminEmailCode } from "./admin-email.ts";
+import { adminOverview, recordLogin } from "./admin.ts";
+import { isAdminMailbox } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
 import { comparePublicCatalog } from "./owned-organic-index.ts";
@@ -163,7 +162,7 @@ const server = createServer(async (req, res) => {
       const input = await readBody(req); const email = String(input.email || "").trim().toLowerCase(); const password = String(input.password || "");
       if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 10) return json(res, 400, { error: "Enter a valid email and a password of at least 10 characters." });
       let found = db.prepare("SELECT * FROM users WHERE email=?").get(email) as Record<string, unknown> | undefined;
-      if (url.pathname.endsWith("sign-up")) { if (found) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
+      if (url.pathname.endsWith("sign-up")) { if (found || isAdminMailbox(email)) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
       else if (!found || !(await verifyPassword(password, String(found.password_hash)))) return json(res, 401, { error: "Email or password is incorrect." });
       const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });
     }
@@ -258,31 +257,6 @@ const server = createServer(async (req, res) => {
       const data = setMonitoring(current.id, schedule[1], body.days);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Project not found or unavailable for monitoring." });
     }
-    if (url.pathname === "/api/admin/email-verification") {
-      res.setHeader("Cache-Control", "private, no-store");
-      const token = sessionToken(req);
-      if (!current || !token) return unauthorized(res);
-      if (req.method !== "POST") return json(res, 405, { error: "Method not allowed." });
-      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) return json(res, 403, { error: "Request origin is not allowed." });
-      if (!req.headers["content-type"]?.startsWith("application/json")) return json(res, 415, { error: "Expected JSON." });
-      const body = await readBody(req);
-      const sessionHash = tokenHash(token);
-      if (body?.action === "recover") {
-        return claimAdminRecovery(current.email, current.id, body.code)
-          ? json(res, 200, { ok: true })
-          : json(res, 400, { error: "The activation code is invalid or expired." });
-      }
-      if (body?.action === "verify") {
-        return verifyAdminEmailCode(sessionHash, current.id, current.email, body.code)
-          ? json(res, 200, { ok: true })
-          : json(res, 400, { error: "The verification code is invalid or expired." });
-      }
-      if (body?.action !== "send") return json(res, 400, { error: "Invalid verification request." });
-      const result = await sendAdminEmailCode(sessionHash, current.id, current.email);
-      if (result === "sent") return json(res, 200, { ok: true });
-      if (result === "rate-limited") return json(res, 429, { error: "Wait before requesting another code." });
-      return json(res, 503, { error: "Admin email verification is unavailable." });
-    }
     if (url.pathname === "/api/admin/overview") {
       res.setHeader("Cache-Control", "private, no-store");
       if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
@@ -290,16 +264,7 @@ const server = createServer(async (req, res) => {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
         return json(res, 403, { error: "Admin access required." });
       }
-      const token = sessionToken(req);
       if (!isAdminMailbox(current.email)) return json(res, 403, { error: "Admin access required." });
-      if (!isAdmin(current.id) && !hasAdminRecoveryGrant(current.id) && (!token || !hasVerifiedAdminEmail(tokenHash(token), current.id, current.email))) {
-        const emailVerification = canVerifyAdminEmail(current.email);
-        return json(res, 403, {
-          error: emailVerification ? "Admin access required." : "Admin email verification is unavailable.",
-          emailVerification,
-          adminRecovery: canClaimAdminRecovery(current.email),
-        });
-      }
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });
     }

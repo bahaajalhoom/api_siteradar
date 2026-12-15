@@ -50,7 +50,7 @@ let projectId: string;
 beforeAll(async () => {
   directory = mkdtempSync(join(tmpdir(), "siteradar-admin-access-"));
   vi.stubEnv("DATA_DIR", directory);
-  // The allowlisted fixture has the wrong mailbox. The owner must use session proof.
+  // The allowlisted fixture has the wrong mailbox.
   vi.stubEnv("ADMIN_USER_IDS", memberId);
   vi.stubEnv("ADMIN_SMTP_HOST", "smtp.example.test");
   vi.stubEnv("ADMIN_SMTP_PORT", "465");
@@ -79,14 +79,6 @@ beforeAll(async () => {
   insertSession.run(digest(secondToken), ownerId, now + hour);
   insertSession.run(digest(memberToken), memberId, now + hour);
   insertSession.run(digest(expiredToken), ownerId, now);
-
-  const insertProof = stores.db.prepare(`
-    INSERT INTO admin_email_sessions (session_hash, user_id, email, sent_at, code_expires_at, verified_until)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  insertProof.run(digest(ownerToken), ownerId, ownerEmail, now, now, now + minute);
-  insertProof.run(digest(secondToken), memberId, ownerEmail, now, now, now + hour);
-  insertProof.run(digest(expiredToken), ownerId, ownerEmail, now, now, now + hour);
 
   projectId = stores.saveProject(ownerId, exampleAudit.config);
   stores.saveAudit({ ...exampleAudit, ownerId, projectId, status: "completed" });
@@ -123,27 +115,16 @@ it("requires a current signed-in session and the designated mailbox for the admi
   expect(await request(overview)).toMatchObject({ status: 401, headers: { "cache-control": "private, no-store" } });
   expect(await request(overview, bearer(expiredToken))).toMatchObject({ status: 401 });
   expect(await request(overview, bearer(memberToken))).toMatchObject({ status: 403 });
-  expect(await request("/api/admin/email-verification", {}, { action: "send" })).toMatchObject({ status: 401 });
 });
 
-it("requires proof for the same account and session, and denies access after sign-out", async () => {
+it("allows the owner without a code in each active session, and denies access after sign-out", async () => {
   const allowed = await request(overview, { cookie: `siteradar_session=${ownerToken}` });
   expect(allowed).toMatchObject({ status: 200, result: { data: { view: "users" } } });
   expect(allowed.headers["cache-control"]).toBe("private, no-store");
   expect(JSON.stringify(allowed.result)).not.toContain("fixture-password-hash");
   expect(JSON.stringify(allowed.result)).not.toContain(digest(ownerToken));
 
-  expect(await request(overview, bearer(secondToken))).toMatchObject({ status: 403 });
-  vi.mocked(Date.now).mockReturnValue(now + minute);
-  try {
-    expect(await request(overview, bearer(ownerToken))).toMatchObject({ status: 403 });
-    expect(await request("/api/auth/session", bearer(ownerToken))).toMatchObject({
-      status: 200, result: { data: { id: ownerId } },
-    });
-  } finally {
-    vi.mocked(Date.now).mockReturnValue(now);
-  }
-
+  expect(await request(overview, bearer(secondToken))).toMatchObject({ status: 200 });
   expect(await request("/api/auth/sign-out", bearer(ownerToken), {})).toMatchObject({ status: 200 });
   expect(await request(overview, bearer(ownerToken))).toMatchObject({ status: 401 });
   expect(await request("/api/auth/session", bearer(secondToken))).toMatchObject({

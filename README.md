@@ -76,16 +76,7 @@ creation are disabled. Existing account and report data is retained.
 
 ## Admin workspace
 
-For company email verification, configure `ADMIN_SMTP_HOST`, `ADMIN_SMTP_PORT`
-(465 or 587), `ADMIN_SMTP_USER` (the sending mailbox address) and
-`ADMIN_SMTP_PASSWORD` in the API environment. A signed-in account with the configured owner
-mailbox address can then request a verification code at `/admin-ahm/`.
-The resulting admin access is bound to that sign-in session for up to 12 hours.
-
-Open `/admin-ahm/` in the frontend. Set `ADMIN_USER_IDS` on the API to the
-comma-separated IDs of existing SiteRadar accounts authorized to administer
-the workspace. Find the intended account's ID in the existing SQLite
-`users` table. The verified initial owner is allowed by default. An explicit empty value disables admin access.
+Only the existing ahmad.ceo@siteradar.site account can open `/admin-ahm/` with an active session. Public sign-up reserves this address. No additional code is required.
 
 The admin workspace reads account names and emails, project and scan counts,
 and saved report statistics. It uses the same session as the main workspace.

@@ -8,7 +8,7 @@ import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
-import { adminOverview, recordLogin } from "./admin.ts";
+import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
 import { isAdminMailbox } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
@@ -162,7 +162,7 @@ const server = createServer(async (req, res) => {
       const input = await readBody(req); const email = String(input.email || "").trim().toLowerCase(); const password = String(input.password || "");
       if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 10) return json(res, 400, { error: "Enter a valid email and a password of at least 10 characters." });
       let found = db.prepare("SELECT * FROM users WHERE email=?").get(email) as Record<string, unknown> | undefined;
-      if (url.pathname.endsWith("sign-up")) { if (found || isAdminMailbox(email)) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
+      if (url.pathname.endsWith("sign-up")) { if (found) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
       else if (!found || !(await verifyPassword(password, String(found.password_hash)))) return json(res, 401, { error: "Email or password is incorrect." });
       const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });
     }
@@ -264,7 +264,10 @@ const server = createServer(async (req, res) => {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
         return json(res, 403, { error: "Admin access required." });
       }
-      if (!isAdminMailbox(current.email)) return json(res, 403, { error: "Admin access required." });
+      // Preserve the owner registered before public signup reopened.
+      const existingOwner = isAdminMailbox(current.email) && (isAdmin(current.id) ||
+        db.prepare("SELECT 1 FROM users WHERE id=? AND created_at < ?").get(current.id, "2026-12-16T00:00:00.000Z"));
+      if (!existingOwner) return json(res, 403, { error: "Admin access required." });
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });
     }

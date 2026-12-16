@@ -159,3 +159,15 @@ it("limits report-key management to the project owner and keeps report access se
   expect(await request(keys, bearer(secondToken), { revoke: listed[0].id })).toMatchObject({ status: 200 });
   expect(await request(report, bearer(key))).toMatchObject({ status: 401 });
 });
+
+it("allows registration of an unused owner address without granting admin privileges", async () => {
+  stores.db.prepare("UPDATE users SET email=? WHERE id=?").run("previous@example.test", ownerId);
+  vi.setSystemTime(new Date("2026-12-17T00:00:00Z"));
+  const body = { email: ownerEmail, name: "New account", password: "fixture-password" };
+  const created = await request("/api/auth/sign-up", {}, body);
+  expect(created.status).toBe(200);
+  expect((await request("/api/auth/sign-up", {}, body)).status).toBe(409);
+  const id = (created.result as { data: { id: string } }).data.id;
+  stores.db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(digest("new-session"), id, Date.UTC(2030,0,1));
+  expect((await request(overview, bearer("new-session"))).status).toBe(403);
+});

@@ -76,7 +76,7 @@ creation are disabled. Existing account and report data is retained.
 
 ## Admin workspace
 
-Only the existing ahmad.ceo@siteradar.site account can open `/admin-ahm/` with an active session. Public signup is open. Owner accounts created from 2026-12-16 UTC onward require their ID in ADMIN_USER_IDS. No additional code is required.
+Only the existing ahmad.ceo@siteradar.site account can open `/admin-ahm/` with an active session. Public signup is open. The API binds the existing account ID once on first startup. A missing account leaves access disabled. Registration date is irrelevant. No additional code is required.
 
 The admin workspace reads account names and emails, project and scan counts,
 and saved report statistics. It uses the same session as the main workspace.

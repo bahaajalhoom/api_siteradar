@@ -15,8 +15,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS admin_email_sessions (
   verified_until INTEGER NOT NULL DEFAULT 0
 )`);
 
+export const ownerMailbox = "ahmad.ceo@siteradar.site";
+
 export function isAdminMailbox(email: string) {
-  return email.trim().toLowerCase() === "ahmad.ceo@siteradar.site";
+  return email.trim().toLowerCase() === ownerMailbox;
 }
 
 function smtpSettings() {

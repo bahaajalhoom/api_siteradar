@@ -52,12 +52,11 @@ beforeAll(async () => {
   vi.stubEnv("DATA_DIR", directory);
   // The allowlisted fixture has the wrong mailbox.
   vi.stubEnv("ADMIN_USER_IDS", memberId);
-  vi.stubEnv("ADMIN_SMTP_HOST", "smtp.example.test");
-  vi.stubEnv("ADMIN_SMTP_PORT", "465");
-  vi.stubEnv("ADMIN_SMTP_USER", "sender@example.test");
-  vi.stubEnv("ADMIN_SMTP_PASSWORD", "fixture");
   vi.spyOn(Date, "now").mockReturnValue(now);
   stores = await import("../server/db.ts");
+  const insertUser = stores.db.prepare("INSERT INTO users VALUES (?, ?, ?, ?, ?)");
+  insertUser.run(ownerId, ownerEmail, "Owner", "fixture-password-hash", new Date("2026-12-17T00:00:00Z").toISOString());
+  insertUser.run(memberId, "member@example.test", "Member", "fixture-password-hash", new Date(now).toISOString());
 
   const signals = ["SIGINT", "SIGTERM"] as const;
   const priorListeners = signals.map(signal => process.listeners(signal));
@@ -71,9 +70,6 @@ beforeAll(async () => {
     }
   }
 
-  const insertUser = stores.db.prepare("INSERT INTO users VALUES (?, ?, ?, ?, ?)");
-  insertUser.run(ownerId, ownerEmail, "Owner", "fixture-password-hash", new Date(now).toISOString());
-  insertUser.run(memberId, "member@example.test", "Member", "fixture-password-hash", new Date(now).toISOString());
   const insertSession = stores.db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
   insertSession.run(digest(ownerToken), ownerId, now + hour);
   insertSession.run(digest(secondToken), ownerId, now + hour);

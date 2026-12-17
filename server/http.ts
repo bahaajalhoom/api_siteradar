@@ -8,8 +8,8 @@ import { getSecret, saveSecret } from "./secrets.ts";
 import { auditInput } from "./contracts.ts";
 import { validateTarget } from "./safe-fetch.ts";
 import { accountEntitlements, BillingError, billingSummary } from "./billing.ts";
-import { adminOverview, isAdmin, recordLogin } from "./admin.ts";
-import { isAdminMailbox } from "./admin-email.ts";
+import { adminOverview, recordLogin } from "./admin.ts";
+import { isAdminMailbox, ownerMailbox } from "./admin-email.ts";
 import { createReportKey, readClientReport, reportKeys, revokeReportKey } from "./client-reports.ts";
 import { reserveSeoDraft, seoDraft, seoDraftEnabled } from "./seo-draft.ts";
 import { comparePublicCatalog } from "./owned-organic-index.ts";
@@ -37,6 +37,11 @@ const allowedOrigins = new Set([
   "http://localhost:3001",
   ...(process.env.FRONTEND_ORIGIN || "").split(",").map(value => value.trim()).filter(Boolean),
 ]);
+// Bind the existing owner once. A later public signup cannot inherit administrator access.
+db.exec("CREATE TABLE IF NOT EXISTS admin_owner (slot INTEGER PRIMARY KEY CHECK(slot=1), user_id TEXT)");
+db.prepare("INSERT OR IGNORE INTO admin_owner VALUES (1, (SELECT id FROM users WHERE email=?))").run(ownerMailbox);
+const ownerId = (db.prepare("SELECT user_id FROM admin_owner WHERE slot=1").get() as { user_id: string | null }).user_id;
+
 const sessionCookie = "siteradar_session";
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 function json(res: ServerResponse, status: number, value: unknown) { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); }
@@ -264,10 +269,7 @@ const server = createServer(async (req, res) => {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
         return json(res, 403, { error: "Admin access required." });
       }
-      // Preserve the owner registered before public signup reopened.
-      const existingOwner = isAdminMailbox(current.email) && (isAdmin(current.id) ||
-        db.prepare("SELECT 1 FROM users WHERE id=? AND created_at < ?").get(current.id, "2026-12-16T00:00:00.000Z"));
-      if (!existingOwner) return json(res, 403, { error: "Admin access required." });
+      if (!isAdminMailbox(current.email) || current.id !== ownerId) return json(res, 403, { error: "Admin access required." });
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });
     }

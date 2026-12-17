@@ -30,7 +30,7 @@ vi.mock("nodemailer", () => ({
 }));
 
 const ownerEmail = "ahmad.ceo@siteradar.site";
-const ownerId = "fixture-owner";
+const ownerId = "1920fecf-4ae4-4010-b88f-a9d5a8582534";
 const memberId = "fixture-member";
 const ownerToken = "fixture-owner-session-one";
 const secondToken = "fixture-owner-session-two";
@@ -54,7 +54,6 @@ beforeAll(async () => {
   vi.stubEnv("ADMIN_USER_IDS", memberId);
   vi.spyOn(Date, "now").mockReturnValue(now);
   stores = await import("../server/db.ts");
-  stores.db.exec("CREATE TABLE admin_owner(slot INTEGER PRIMARY KEY, user_id TEXT); INSERT INTO admin_owner VALUES(1,NULL)");
   const insertUser = stores.db.prepare("INSERT INTO users VALUES (?, ?, ?, ?, ?)");
   insertUser.run(ownerId, ownerEmail, "Owner", "fixture-password-hash", new Date("2026-12-17T00:00:00Z").toISOString());
   insertUser.run(memberId, "member@example.test", "Member", "fixture-password-hash", new Date(now).toISOString());

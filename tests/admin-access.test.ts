@@ -54,6 +54,7 @@ beforeAll(async () => {
   vi.stubEnv("ADMIN_USER_IDS", memberId);
   vi.spyOn(Date, "now").mockReturnValue(now);
   stores = await import("../server/db.ts");
+  stores.db.exec("CREATE TABLE admin_owner(slot INTEGER PRIMARY KEY, user_id TEXT); INSERT INTO admin_owner VALUES(1,NULL)");
   const insertUser = stores.db.prepare("INSERT INTO users VALUES (?, ?, ?, ?, ?)");
   insertUser.run(ownerId, ownerEmail, "Owner", "fixture-password-hash", new Date("2026-12-17T00:00:00Z").toISOString());
   insertUser.run(memberId, "member@example.test", "Member", "fixture-password-hash", new Date(now).toISOString());

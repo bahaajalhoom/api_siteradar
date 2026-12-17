@@ -37,10 +37,11 @@ const allowedOrigins = new Set([
   "http://localhost:3001",
   ...(process.env.FRONTEND_ORIGIN || "").split(",").map(value => value.trim()).filter(Boolean),
 ]);
-// Bind the existing owner once. A later public signup cannot inherit administrator access.
-db.exec("CREATE TABLE IF NOT EXISTS admin_owner (slot INTEGER PRIMARY KEY CHECK(slot=1), user_id TEXT)");
-db.prepare("INSERT OR IGNORE INTO admin_owner VALUES (1, (SELECT id FROM users WHERE email=?))").run(ownerMailbox);
-const ownerId = (db.prepare("SELECT user_id FROM admin_owner WHERE slot=1").get() as { user_id: string | null }).user_id;
+// Capture the current account once, even if the previous startup saved a null ID.
+// Never grant a subsequent public registration access to the directory.
+db.exec("CREATE TABLE IF NOT EXISTS admin_owner_v2 (slot INTEGER PRIMARY KEY CHECK(slot=1), user_id TEXT)");
+db.prepare(`INSERT OR IGNORE INTO admin_owner_v2
+  SELECT 1, CASE WHEN COUNT(*)=1 THEN MIN(id) END FROM users WHERE lower(trim(email))=?`).run(ownerMailbox);
 
 const sessionCookie = "siteradar_session";
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -146,6 +147,7 @@ const server = createServer(async (req, res) => {
       if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
       if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
     }
+    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-v2");
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
@@ -269,7 +271,7 @@ const server = createServer(async (req, res) => {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
         return json(res, 403, { error: "Admin access required." });
       }
-      if (!isAdminMailbox(current.email) || current.id !== ownerId) return json(res, 403, { error: "Admin access required." });
+      if (!isAdminMailbox(current.email) || !db.prepare("SELECT 1 FROM admin_owner_v2 WHERE slot=1 AND user_id=?").get(current.id)) return json(res, 403, { error: "Admin access required." });
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });
     }

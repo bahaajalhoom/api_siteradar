@@ -37,7 +37,6 @@ const allowedOrigins = new Set([
   "http://localhost:3001",
   ...(process.env.FRONTEND_ORIGIN || "").split(",").map(value => value.trim()).filter(Boolean),
 ]);
-const adminAccountId = "1920fecf-4ae4-4010-b88f-a9d5a8582534";
 const sessionCookie = "siteradar_session";
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 function json(res: ServerResponse, status: number, value: unknown) { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); }
@@ -142,7 +141,7 @@ const server = createServer(async (req, res) => {
       if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
       if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
     }
-    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-v3");
+    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-email-v4");
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
@@ -164,7 +163,10 @@ const server = createServer(async (req, res) => {
       const input = await readBody(req); const email = String(input.email || "").trim().toLowerCase(); const password = String(input.password || "");
       if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 10) return json(res, 400, { error: "Enter a valid email and a password of at least 10 characters." });
       let found = db.prepare("SELECT * FROM users WHERE email=?").get(email) as Record<string, unknown> | undefined;
-      if (url.pathname.endsWith("sign-up")) { if (found) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
+      if (url.pathname.endsWith("sign-up")) {
+        // Public signup does not prove mailbox ownership.
+        if (!found && isAdminMailbox(email)) return json(res, 403, { error: "This administrator address requires server provisioning." });
+        if (found) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
       else if (!found || !(await verifyPassword(password, String(found.password_hash)))) return json(res, 401, { error: "Email or password is incorrect." });
       const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });
     }
@@ -266,7 +268,7 @@ const server = createServer(async (req, res) => {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
         return json(res, 403, { error: "Admin access required." });
       }
-      if (!isAdminMailbox(current.email) || current.id !== adminAccountId) return json(res, 403, { error: "Admin access required." });
+      if (!isAdminMailbox(current.email)) return json(res, 403, { error: "Admin access required." });
       const data = adminOverview(url.searchParams);
       return data ? json(res, 200, { data }) : json(res, 404, { error: "Admin record not found." });
     }

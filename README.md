@@ -76,7 +76,7 @@ creation are disabled. Existing account and report data is retained.
 
 ## Admin workspace
 
-Only an active session for ahmad.ceo@siteradar.site can access /admin-ahm/. No account ID, creation date or extra code is required. Provision this address on the server if missing because public signup does not verify email ownership.
+Only an active session for ahmad.ceo@siteradar.site can access /admin-ahm/. No account ID, creation date or extra code is required. Use the private enrollment link for initial registration of this address. The server checks its digest and expiration only at signup.
 
 The admin workspace reads account names and emails, project and scan counts,
 and saved report statistics. It uses the same session as the main workspace.

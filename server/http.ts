@@ -141,7 +141,7 @@ const server = createServer(async (req, res) => {
       if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
       if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
     }
-    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-email-v4-r1");
+    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-email-v5");
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
@@ -164,8 +164,13 @@ const server = createServer(async (req, res) => {
       if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 10) return json(res, 400, { error: "Enter a valid email and a password of at least 10 characters." });
       let found = db.prepare("SELECT * FROM users WHERE email=?").get(email) as Record<string, unknown> | undefined;
       if (url.pathname.endsWith("sign-up")) {
-        // Public signup does not prove mailbox ownership.
-        if (!found && isAdminMailbox(email)) return json(res, 403, { error: "This administrator address requires server provisioning." });
+        // Only the hash of the private enrollment link is stored on the server.
+        if (!found && isAdminMailbox(email)) {
+          const invite = typeof input.invite === "string" ? input.invite : "";
+          if (Date.now() >= 1797643422000 || tokenHash(invite) !== "520d7e47dac7d0d0ead0fb3b4e4cc9caaa13ccccae8ad8a66cc972b727ff7f03") {
+            return json(res, 403, { error: "Open your private registration link to create this account." });
+          }
+        }
         if (found) return json(res, 409, { error: "An account with this email already exists." }); if (String(input.name || "").trim().length < 2) return json(res, 400, { error: "Enter your name." }); const id = crypto.randomUUID(); db.prepare("INSERT INTO users VALUES(?,?,?,?,?)").run(id, email, String(input.name).trim(), await hashPassword(password), new Date().toISOString()); found = { id, email, name: String(input.name).trim() }; }
       else if (!found || !(await verifyPassword(password, String(found.password_hash)))) return json(res, 401, { error: "Email or password is incorrect." });
       const data = { id: String(found.id), email: String(found.email), name: String(found.name) }; issueSession(res, data.id); recordLogin(data.id); return json(res, 200, { data });

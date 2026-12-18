@@ -141,7 +141,7 @@ const server = createServer(async (req, res) => {
       if (mcpOAuth && await mcpOAuth.handle(req,res,url)) return;
       if (mcpTools && url.pathname === "/mcp") return await mcpTools(req,res);
     }
-    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-email-v4");
+    if (url.pathname === "/health") res.setHeader("X-SiteRadar-Release", "owner-email-v4-r1");
     if (req.method === "GET" && ["/", "/health"].includes(url.pathname)) return json(res, 200, { ok: true, service: "api_siteradar" });
     if (req.method === "GET" && url.pathname === "/health/audit-v2") {
       res.setHeader("Cache-Control", "no-store");
